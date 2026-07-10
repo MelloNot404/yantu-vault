@@ -62,29 +62,55 @@ impl QuestionPersistenceService {
     ) -> Result<String, AppError> {
         // Validation checks
         if input.image_bytes.len() > 10 * 1024 * 1024 {
-            return Err(AppError::FileSystemError("图片文件大小超过10MB限制".to_string()));
+            return Err(AppError::FileSystemError(
+                "图片文件大小超过10MB限制".to_string(),
+            ));
         }
         if input.mime_type != "image/webp" && input.mime_type != "image/png" {
-            return Err(AppError::FileSystemError(format!("不支持的图片格式: {}", input.mime_type)));
+            return Err(AppError::FileSystemError(format!(
+                "不支持的图片格式: {}",
+                input.mime_type
+            )));
         }
         if input.mime_type == "image/webp" {
-            if input.image_bytes.len() < 12 || &input.image_bytes[0..4] != b"RIFF" || &input.image_bytes[8..12] != b"WEBP" {
-                return Err(AppError::FileSystemError("WebP图片魔数校验失败".to_string()));
+            if input.image_bytes.len() < 12
+                || &input.image_bytes[0..4] != b"RIFF"
+                || &input.image_bytes[8..12] != b"WEBP"
+            {
+                return Err(AppError::FileSystemError(
+                    "WebP图片魔数校验失败".to_string(),
+                ));
             }
-        } else if input.mime_type == "image/png" {
-            if input.image_bytes.len() < 4 || &input.image_bytes[0..4] != b"\x89PNG" {
-                return Err(AppError::FileSystemError("PNG图片魔数校验失败".to_string()));
-            }
+        } else if input.mime_type == "image/png"
+            && (input.image_bytes.len() < 4 || &input.image_bytes[0..4] != b"\x89PNG")
+        {
+            return Err(AppError::FileSystemError("PNG图片魔数校验失败".to_string()));
         }
         if input.width <= 0 || input.width > 4096 || input.height <= 0 || input.height > 4096 {
-            return Err(AppError::FileSystemError("图片尺寸超出1~4096像素限制范围".to_string()));
+            return Err(AppError::FileSystemError(
+                "图片尺寸超出1~4096像素限制范围".to_string(),
+            ));
         }
-        if input.crop_x < 0.0 || input.crop_y < 0.0 || input.crop_width <= 0.0 || input.crop_height <= 0.0 
-           || (input.crop_x + input.crop_width) > 1.0001 || (input.crop_y + input.crop_height) > 1.0001 {
-            return Err(AppError::FileSystemError("框选坐标超出合理边界 [0, 1] 范围".to_string()));
+        if input.crop_x < 0.0
+            || input.crop_y < 0.0
+            || input.crop_width <= 0.0
+            || input.crop_height <= 0.0
+            || (input.crop_x + input.crop_width) > 1.0001
+            || (input.crop_y + input.crop_height) > 1.0001
+        {
+            return Err(AppError::FileSystemError(
+                "框选坐标超出合理边界 [0, 1] 范围".to_string(),
+            ));
         }
-        if input.page_rotation != 0 && input.page_rotation != 90 && input.page_rotation != 180 && input.page_rotation != 270 {
-            return Err(AppError::FileSystemError(format!("不支持的页面旋转角度: {}", input.page_rotation)));
+        if input.page_rotation != 0
+            && input.page_rotation != 90
+            && input.page_rotation != 180
+            && input.page_rotation != 270
+        {
+            return Err(AppError::FileSystemError(format!(
+                "不支持的页面旋转角度: {}",
+                input.page_rotation
+            )));
         }
 
         let doc = DocumentRepository::get_document_by_id(pool, &input.document_id)
@@ -105,7 +131,11 @@ impl QuestionPersistenceService {
         let question_uuid = Uuid::new_v4().to_string();
         let asset_uuid = Uuid::new_v4().to_string();
 
-        let ext = if input.mime_type == "image/png" { "png" } else { "webp" };
+        let ext = if input.mime_type == "image/png" {
+            "png"
+        } else {
+            "webp"
+        };
         let final_filename = format!("{}.{}", question_uuid, ext);
         let relative_path = format!("assets/questions/{}", final_filename);
 
@@ -121,7 +151,9 @@ impl QuestionPersistenceService {
 
         // Inject Staging Write failure
         if injector.fail_staging_write {
-            return Err(AppError::FileSystemError("注入 Staging 写入错误".to_string()));
+            return Err(AppError::FileSystemError(
+                "注入 Staging 写入错误".to_string(),
+            ));
         }
 
         fs::write(&staging_filepath, &input.image_bytes)?;
@@ -129,17 +161,23 @@ impl QuestionPersistenceService {
         // Inject Staging Sync failure
         if injector.fail_staging_sync {
             let _ = fs::remove_file(&staging_filepath);
-            return Err(AppError::FileSystemError("注入 Staging 同步错误".to_string()));
+            return Err(AppError::FileSystemError(
+                "注入 Staging 同步错误".to_string(),
+            ));
         }
 
         let sync_result = (|| -> Result<(), std::io::Error> {
-            let file = fs::File::open(&staging_filepath)?;
+            // sync_all on Windows requires write access; use OpenOptions with write=true
+            let file = fs::OpenOptions::new().write(true).open(&staging_filepath)?;
             file.sync_all()?;
             Ok(())
         })();
         if let Err(e) = sync_result {
             let _ = fs::remove_file(&staging_filepath);
-            return Err(AppError::FileSystemError(format!("同步Staging文件失败: {}", e)));
+            return Err(AppError::FileSystemError(format!(
+                "同步Staging文件失败: {}",
+                e
+            )));
         }
 
         let mut tx = pool.begin().await?;
@@ -185,7 +223,8 @@ impl QuestionPersistenceService {
             input.width,
             input.height,
         )
-        .await {
+        .await
+        {
             let _ = tx.rollback().await;
             if staging_filepath.exists() {
                 let _ = fs::remove_file(&staging_filepath);
@@ -207,7 +246,10 @@ impl QuestionPersistenceService {
             if staging_filepath.exists() {
                 let _ = fs::remove_file(&staging_filepath);
             }
-            return Err(AppError::FileSystemError(format!("无法完成错题文件原子重命名: {}", e)));
+            return Err(AppError::FileSystemError(format!(
+                "无法完成错题文件原子重命名: {}",
+                e
+            )));
         }
 
         // Inject Commit failure
@@ -229,7 +271,10 @@ impl QuestionPersistenceService {
             if staging_filepath.exists() {
                 let _ = fs::remove_file(&staging_filepath);
             }
-            return Err(AppError::DatabaseError(format!("提交错题卡事务失败: {}", e)));
+            return Err(AppError::DatabaseError(format!(
+                "提交错题卡事务失败: {}",
+                e
+            )));
         }
 
         Ok(question_uuid)
@@ -247,7 +292,10 @@ impl DocumentImportService {
     ) -> Result<Document, AppError> {
         let src_path = Path::new(source_path);
         if !src_path.exists() {
-            return Err(AppError::MissingDocumentError(format!("找不到源文件: {}", source_path)));
+            return Err(AppError::MissingDocumentError(format!(
+                "找不到源文件: {}",
+                source_path
+            )));
         }
 
         let file_size = fs::metadata(src_path)?.len() as i64;
@@ -255,19 +303,29 @@ impl DocumentImportService {
             return Err(AppError::FileSystemError("PDF文件不能为空".to_string()));
         }
         if file_size > 500 * 1024 * 1024 {
-            return Err(AppError::FileSystemError("PDF文件超过500MB大小限制".to_string()));
+            return Err(AppError::FileSystemError(
+                "PDF文件超过500MB大小限制".to_string(),
+            ));
         }
 
-        let ext = src_path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        let ext = src_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
         if ext != "pdf" {
-            return Err(AppError::FileSystemError("文件扩展名必须为.pdf".to_string()));
+            return Err(AppError::FileSystemError(
+                "文件扩展名必须为.pdf".to_string(),
+            ));
         }
 
         let mut file = fs::File::open(src_path)?;
         let mut magic = [0u8; 4];
         use std::io::Read;
         if file.read_exact(&mut magic).is_err() || &magic != b"%PDF" {
-            return Err(AppError::FileSystemError("非法的PDF格式头，必须以%PDF开头".to_string()));
+            return Err(AppError::FileSystemError(
+                "非法的PDF格式头，必须以%PDF开头".to_string(),
+            ));
         }
 
         let file_hash = compute_file_sha256(src_path)
@@ -302,32 +360,51 @@ impl DocumentImportService {
 
         if injector.fail_staging_write {
             let _ = fs::remove_file(&temp_file_path);
-            ImportJobRepository::update_job_status(pool, &doc_id, "failed", Some("注入 staging 写入失败")).await?;
-            return Err(AppError::FileSystemError("注入 Staging 写入错误".to_string()));
+            ImportJobRepository::update_job_status(
+                pool,
+                &doc_id,
+                "failed",
+                Some("注入 staging 写入失败"),
+            )
+            .await?;
+            return Err(AppError::FileSystemError(
+                "注入 Staging 写入错误".to_string(),
+            ));
         }
 
         if let Err(e) = fs::copy(src_path, &temp_file_path) {
             let _ = fs::remove_file(&temp_file_path);
-            ImportJobRepository::update_job_status(pool, &doc_id, "failed", Some(&e.to_string())).await?;
-            return Err(AppError::FileSystemError(format!("复制文件到Staging失败: {}", e)));
+            ImportJobRepository::update_job_status(pool, &doc_id, "failed", Some(&e.to_string()))
+                .await?;
+            return Err(AppError::FileSystemError(format!(
+                "复制文件到Staging失败: {}",
+                e
+            )));
         }
 
         let copied_size = fs::metadata(&temp_file_path)?.len() as i64;
         if copied_size != file_size {
             let _ = fs::remove_file(&temp_file_path);
-            return Err(AppError::FileSystemError("Staging复制文件大小不匹配".to_string()));
+            return Err(AppError::FileSystemError(
+                "Staging复制文件大小不匹配".to_string(),
+            ));
         }
         let copied_hash = compute_file_sha256(&temp_file_path)?;
         if copied_hash != file_hash {
             let _ = fs::remove_file(&temp_file_path);
-            return Err(AppError::FileSystemError("Staging复制文件哈希不匹配".to_string()));
+            return Err(AppError::FileSystemError(
+                "Staging复制文件哈希不匹配".to_string(),
+            ));
         }
 
         let mut tx = match pool.begin().await {
             Ok(t) => t,
             Err(e) => {
                 let _ = fs::remove_file(&temp_file_path);
-                return Err(AppError::DatabaseError(format!("无法开启数据库事务: {}", e)));
+                return Err(AppError::DatabaseError(format!(
+                    "无法开启数据库事务: {}",
+                    e
+                )));
             }
         };
 
@@ -391,7 +468,10 @@ impl DocumentImportService {
             if temp_file_path.exists() {
                 let _ = fs::remove_file(&temp_file_path);
             }
-            return Err(AppError::FileSystemError(format!("重命名文件到library失败: {}", e)));
+            return Err(AppError::FileSystemError(format!(
+                "重命名文件到library失败: {}",
+                e
+            )));
         }
 
         if injector.fail_commit {
@@ -412,7 +492,10 @@ impl DocumentImportService {
             if temp_file_path.exists() {
                 let _ = fs::remove_file(&temp_file_path);
             }
-            return Err(AppError::DatabaseError(format!("提交导入文档事务失败: {}", e)));
+            return Err(AppError::DatabaseError(format!(
+                "提交导入文档事务失败: {}",
+                e
+            )));
         }
 
         let _ = ImportJobRepository::delete_job(pool, &doc_id).await;
@@ -453,10 +536,10 @@ impl VaultConsistencyService {
                         if let Ok(meta) = fs::metadata(&path) {
                             if let Ok(modified) = meta.modified() {
                                 if let Ok(elapsed) = modified.elapsed() {
-                                    if elapsed.as_secs() > max_age_secs {
-                                        if fs::remove_file(&path).is_ok() {
-                                            report.cleaned_temp_imports += 1;
-                                        }
+                                    if elapsed.as_secs() > max_age_secs
+                                        && fs::remove_file(&path).is_ok()
+                                    {
+                                        report.cleaned_temp_imports += 1;
                                     }
                                 }
                             }
@@ -486,10 +569,10 @@ impl VaultConsistencyService {
                         if let Ok(meta) = fs::metadata(&path) {
                             if let Ok(modified) = meta.modified() {
                                 if let Ok(elapsed) = modified.elapsed() {
-                                    if elapsed.as_secs() > max_age_secs {
-                                        if fs::remove_file(&path).is_ok() {
-                                            report.cleaned_temp_questions += 1;
-                                        }
+                                    if elapsed.as_secs() > max_age_secs
+                                        && fs::remove_file(&path).is_ok()
+                                    {
+                                        report.cleaned_temp_questions += 1;
                                     }
                                 }
                             }
@@ -504,7 +587,7 @@ impl VaultConsistencyService {
             "SELECT qc.id, qc.status, qa.relative_path 
              FROM question_cards qc
              JOIN question_assets qa ON qc.id = qa.question_id AND qa.is_primary = 1
-             WHERE qa.deleted_at IS NULL"
+             WHERE qa.deleted_at IS NULL",
         )
         .fetch_all(pool)
         .await?;
@@ -513,16 +596,16 @@ impl VaultConsistencyService {
             let card_status: String = row.get("status");
             let rel_path: String = row.get("relative_path");
             let card_path = vault.join(&rel_path);
-            if !card_path.exists() {
-                if card_status != "suspended" {
-                    sqlx::query("UPDATE question_cards SET status = ?, updated_at = ? WHERE id = ?")
-                        .bind("suspended")
-                        .bind(chrono::Utc::now().to_rfc3339())
-                        .bind(&card_id)
-                        .execute(pool)
-                        .await?;
-                    report.missing_questions_marked += 1;
-                }
+            if !card_path.exists() && card_status != "suspended" {
+                sqlx::query(
+                    "UPDATE question_cards SET status = ?, updated_at = ? WHERE id = ?",
+                )
+                .bind("suspended")
+                .bind(chrono::Utc::now().to_rfc3339())
+                .bind(&card_id)
+                .execute(pool)
+                .await?;
+                report.missing_questions_marked += 1;
             }
         }
 
@@ -543,7 +626,11 @@ impl VaultConsistencyService {
                         .await?;
 
                         if count == 0 {
-                            let orphans_dest_dir = vault.join("recovery").join("orphans").join("assets").join("questions");
+                            let orphans_dest_dir = vault
+                                .join("recovery")
+                                .join("orphans")
+                                .join("assets")
+                                .join("questions");
                             let _ = fs::create_dir_all(&orphans_dest_dir);
                             let dest_path = orphans_dest_dir.join(&filename);
                             if fs::rename(&path, &dest_path).is_ok() {
@@ -565,14 +652,18 @@ impl VaultConsistencyService {
                         let filename = path.file_name().unwrap().to_string_lossy().to_string();
                         let rel_path = format!("library/pdf/{}", filename);
                         let count: i32 = sqlx::query_scalar(
-                            "SELECT COUNT(*) FROM documents WHERE managed_relative_path = ?"
+                            "SELECT COUNT(*) FROM documents WHERE managed_relative_path = ?",
                         )
                         .bind(&rel_path)
                         .fetch_one(pool)
                         .await?;
 
                         if count == 0 {
-                            let orphans_dest_dir = vault.join("recovery").join("orphans").join("library").join("pdf");
+                            let orphans_dest_dir = vault
+                                .join("recovery")
+                                .join("orphans")
+                                .join("library")
+                                .join("pdf");
                             let _ = fs::create_dir_all(&orphans_dest_dir);
                             let dest_path = orphans_dest_dir.join(&filename);
                             if fs::rename(&path, &dest_path).is_ok() {
@@ -596,12 +687,14 @@ impl VaultConsistencyService {
             if let Some(ref relative) = managed_path {
                 let doc_path = vault.join(relative);
                 if !doc_path.exists() {
-                    sqlx::query("UPDATE documents SET import_status = ?, updated_at = ? WHERE id = ?")
-                        .bind("missing")
-                        .bind(chrono::Utc::now().to_rfc3339())
-                        .bind(&doc_id)
-                        .execute(pool)
-                        .await?;
+                    sqlx::query(
+                        "UPDATE documents SET import_status = ?, updated_at = ? WHERE id = ?",
+                    )
+                    .bind("missing")
+                    .bind(chrono::Utc::now().to_rfc3339())
+                    .bind(&doc_id)
+                    .execute(pool)
+                    .await?;
                     report.missing_documents_marked += 1;
                 }
             }
@@ -610,4 +703,3 @@ impl VaultConsistencyService {
         Ok(report)
     }
 }
-

@@ -136,7 +136,7 @@ async fn test_vault_persistence_roundtrip() -> Result<(), AppError> {
 
     // Close pool and clean up files
     new_pool.close().await;
-    
+
     // Use retry loop with sleep for Windows handle lock releases
     let mut retries = 5;
     while retries > 0 {

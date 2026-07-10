@@ -55,7 +55,12 @@ impl VaultPathPolicy {
 
         let components: Vec<String> = rel_path
             .components()
-            .map(|c| c.as_os_str().to_string_lossy().to_string().replace('\\', "/"))
+            .map(|c| {
+                c.as_os_str()
+                    .to_string_lossy()
+                    .to_string()
+                    .replace('\\', "/")
+            })
             .collect();
 
         if components.is_empty() {
@@ -87,7 +92,12 @@ impl VaultPathPolicy {
         // Allow assets/{questions,answers,solutions,handwriting,thumbnails}/*.{webp,png}
         if first == "assets" && components.len() == 3 {
             let sub = &components[1];
-            if sub == "questions" || sub == "answers" || sub == "solutions" || sub == "handwriting" || sub == "thumbnails" {
+            if sub == "questions"
+                || sub == "answers"
+                || sub == "solutions"
+                || sub == "handwriting"
+                || sub == "thumbnails"
+            {
                 if let Some(file_name) = components.get(2) {
                     let lower = file_name.to_lowercase();
                     if lower.ends_with(".webp") || lower.ends_with(".png") {
@@ -143,18 +153,43 @@ mod tests {
         fs::write(&root_tmp, b"").unwrap();
         fs::write(&staging_file, b"").unwrap();
 
-        let vault_str = vault_dir.canonicalize().unwrap().to_string_lossy().to_string();
+        let vault_str = vault_dir
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
 
         // 1. Assert allowed paths
-        assert!(VaultPathPolicy::is_allowed_static(&vault_str, &pdf_file.canonicalize().unwrap().to_string_lossy()));
-        assert!(VaultPathPolicy::is_allowed_static(&vault_str, &png_file.canonicalize().unwrap().to_string_lossy()));
-        assert!(VaultPathPolicy::is_allowed_static(&vault_str, &webp_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(VaultPathPolicy::is_allowed_static(
+            &vault_str,
+            &pdf_file.canonicalize().unwrap().to_string_lossy()
+        ));
+        assert!(VaultPathPolicy::is_allowed_static(
+            &vault_str,
+            &png_file.canonicalize().unwrap().to_string_lossy()
+        ));
+        assert!(VaultPathPolicy::is_allowed_static(
+            &vault_str,
+            &webp_file.canonicalize().unwrap().to_string_lossy()
+        ));
 
         // 2. Assert blocked paths inside Vault
-        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &db_file.canonicalize().unwrap().to_string_lossy()));
-        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &root_json.canonicalize().unwrap().to_string_lossy()));
-        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &root_tmp.canonicalize().unwrap().to_string_lossy()));
-        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &staging_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(!VaultPathPolicy::is_allowed_static(
+            &vault_str,
+            &db_file.canonicalize().unwrap().to_string_lossy()
+        ));
+        assert!(!VaultPathPolicy::is_allowed_static(
+            &vault_str,
+            &root_json.canonicalize().unwrap().to_string_lossy()
+        ));
+        assert!(!VaultPathPolicy::is_allowed_static(
+            &vault_str,
+            &root_tmp.canonicalize().unwrap().to_string_lossy()
+        ));
+        assert!(!VaultPathPolicy::is_allowed_static(
+            &vault_str,
+            &staging_file.canonicalize().unwrap().to_string_lossy()
+        ));
 
         // 3. Assert path traversal attempt blocking
         let _traversal_path = vault_dir.join("..").join("some_outside_file.txt");
@@ -164,7 +199,10 @@ mod tests {
         let outside_file = outside_dir.join("test.txt");
         fs::write(&outside_file, b"").unwrap();
 
-        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &outside_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(!VaultPathPolicy::is_allowed_static(
+            &vault_str,
+            &outside_file.canonicalize().unwrap().to_string_lossy()
+        ));
 
         // Clean up
         let _ = fs::remove_dir_all(&vault_dir);

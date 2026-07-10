@@ -136,7 +136,7 @@ impl DocumentRepository {
             "SELECT * FROM documents 
              WHERE (import_status = 'ready' OR import_status = 'missing') 
                AND deleted_at IS NULL 
-             ORDER BY last_opened_at DESC, created_at DESC"
+             ORDER BY last_opened_at DESC, created_at DESC",
         )
         .fetch_all(pool)
         .await?;
@@ -242,13 +242,7 @@ impl QuestionRepository {
     ) -> Result<(), AppError> {
         let mut tx = pool.begin().await?;
         Self::insert_card_and_asset_in_tx(
-            &mut tx,
-            card,
-            asset_id,
-            file_size,
-            file_hash,
-            width,
-            height,
+            &mut tx, card, asset_id, file_size, file_hash, width, height,
         )
         .await?;
         tx.commit().await?;

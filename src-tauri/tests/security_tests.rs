@@ -1,6 +1,6 @@
 use std::fs;
-use uuid::Uuid;
 use tauri_app_lib::security::VaultPathPolicy;
+use uuid::Uuid;
 
 #[test]
 fn test_integration_path_security_policy() {
@@ -38,18 +38,43 @@ fn test_integration_path_security_policy() {
     fs::write(&root_tmp, b"").unwrap();
     fs::write(&staging_file, b"").unwrap();
 
-    let vault_str = vault_dir.canonicalize().unwrap().to_string_lossy().to_string();
+    let vault_str = vault_dir
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
 
     // Allowed paths
-    assert!(VaultPathPolicy::is_allowed_static(&vault_str, &pdf_file.canonicalize().unwrap().to_string_lossy()));
-    assert!(VaultPathPolicy::is_allowed_static(&vault_str, &png_file.canonicalize().unwrap().to_string_lossy()));
-    assert!(VaultPathPolicy::is_allowed_static(&vault_str, &webp_file.canonicalize().unwrap().to_string_lossy()));
+    assert!(VaultPathPolicy::is_allowed_static(
+        &vault_str,
+        &pdf_file.canonicalize().unwrap().to_string_lossy()
+    ));
+    assert!(VaultPathPolicy::is_allowed_static(
+        &vault_str,
+        &png_file.canonicalize().unwrap().to_string_lossy()
+    ));
+    assert!(VaultPathPolicy::is_allowed_static(
+        &vault_str,
+        &webp_file.canonicalize().unwrap().to_string_lossy()
+    ));
 
     // Blocked paths
-    assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &db_file.canonicalize().unwrap().to_string_lossy()));
-    assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &root_json.canonicalize().unwrap().to_string_lossy()));
-    assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &root_tmp.canonicalize().unwrap().to_string_lossy()));
-    assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &staging_file.canonicalize().unwrap().to_string_lossy()));
+    assert!(!VaultPathPolicy::is_allowed_static(
+        &vault_str,
+        &db_file.canonicalize().unwrap().to_string_lossy()
+    ));
+    assert!(!VaultPathPolicy::is_allowed_static(
+        &vault_str,
+        &root_json.canonicalize().unwrap().to_string_lossy()
+    ));
+    assert!(!VaultPathPolicy::is_allowed_static(
+        &vault_str,
+        &root_tmp.canonicalize().unwrap().to_string_lossy()
+    ));
+    assert!(!VaultPathPolicy::is_allowed_static(
+        &vault_str,
+        &staging_file.canonicalize().unwrap().to_string_lossy()
+    ));
 
     // Clean up
     let _ = fs::remove_dir_all(&vault_dir);

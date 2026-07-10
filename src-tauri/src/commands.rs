@@ -46,7 +46,9 @@ pub async fn init_app(
     let pool = database::initialize_database(&target_path).await?;
 
     // 6. Startup vault consistency recovery scan
-    if let Ok(report) = crate::services::VaultConsistencyService::scan_on_startup(&pool, &target_path, 86400).await {
+    if let Ok(report) =
+        crate::services::VaultConsistencyService::scan_on_startup(&pool, &target_path, 86400).await
+    {
         println!("Startup vault consistency check report: {:?}", report);
     }
 
@@ -94,12 +96,18 @@ pub async fn import_document(
 
     // Enforce path policy security door
     let canonical = final_filepath.canonicalize().map_err(|e| {
-        AppError::FileSystemError(format!("无法规范化文件路径 ({}): {}", final_filepath.display(), e))
+        AppError::FileSystemError(format!(
+            "无法规范化文件路径 ({}): {}",
+            final_filepath.display(),
+            e
+        ))
     })?;
 
     let policy = VaultPathPolicy::new(vault_path.clone());
     if !policy.is_allowed(&canonical) {
-        return Err(AppError::SecurityError("文档访问被安全策略拦截".to_string()));
+        return Err(AppError::SecurityError(
+            "文档访问被安全策略拦截".to_string(),
+        ));
     }
 
     // Register dynamic permission scopes
@@ -177,7 +185,9 @@ pub async fn save_question_card(
     .await?;
 
     // Check path policy and register scopes
-    let _cards = QuestionRepository::get_cards_by_document_id(pool, &card_id).await.unwrap_or_default();
+    let _cards = QuestionRepository::get_cards_by_document_id(pool, &card_id)
+        .await
+        .unwrap_or_default();
     // If we just saved it, look up file path
     let rel_path = format!("assets/questions/{}.webp", card_id);
     let rel_path_png = format!("assets/questions/{}.png", card_id);
@@ -189,12 +199,18 @@ pub async fn save_question_card(
 
     if final_filepath.exists() {
         let canonical = final_filepath.canonicalize().map_err(|e| {
-            AppError::FileSystemError(format!("无法规范化文件路径 ({}): {}", final_filepath.display(), e))
+            AppError::FileSystemError(format!(
+                "无法规范化文件路径 ({}): {}",
+                final_filepath.display(),
+                e
+            ))
         })?;
 
         let policy = VaultPathPolicy::new(vault_path.clone());
         if !policy.is_allowed(&canonical) {
-            return Err(AppError::SecurityError("错题图片访问被安全策略拦截".to_string()));
+            return Err(AppError::SecurityError(
+                "错题图片访问被安全策略拦截".to_string(),
+            ));
         }
 
         app_handle.fs_scope().allow_file(&canonical)?;
@@ -227,11 +243,17 @@ pub async fn get_question_cards(
         let abs_path = Path::new(vault_path).join(&card.relative_path);
         if abs_path.exists() {
             let canonical = abs_path.canonicalize().map_err(|e| {
-                AppError::FileSystemError(format!("无法规范化错题文件路径 ({}): {}", abs_path.display(), e))
+                AppError::FileSystemError(format!(
+                    "无法规范化错题文件路径 ({}): {}",
+                    abs_path.display(),
+                    e
+                ))
             })?;
 
             if !policy.is_allowed(&canonical) {
-                return Err(AppError::SecurityError("错题图片访问被安全策略拦截".to_string()));
+                return Err(AppError::SecurityError(
+                    "错题图片访问被安全策略拦截".to_string(),
+                ));
             }
 
             // Register dynamic permission scopes
@@ -246,9 +268,7 @@ pub async fn get_question_cards(
 }
 
 #[tauri::command]
-pub async fn get_documents(
-    state: tauri::State<'_, AppState>,
-) -> Result<Vec<Document>, AppError> {
+pub async fn get_documents(state: tauri::State<'_, AppState>) -> Result<Vec<Document>, AppError> {
     let pool_guard = state.db_pool.lock().await;
     let pool = pool_guard
         .as_ref()
@@ -354,12 +374,18 @@ pub async fn get_document_path(
     }
 
     let canonical = abs_path.canonicalize().map_err(|e| {
-        AppError::FileSystemError(format!("无法规范化文档路径 ({}): {}", abs_path.display(), e))
+        AppError::FileSystemError(format!(
+            "无法规范化文档路径 ({}): {}",
+            abs_path.display(),
+            e
+        ))
     })?;
 
     let policy = VaultPathPolicy::new(vault_path.clone());
     if !policy.is_allowed(&canonical) {
-        return Err(AppError::SecurityError("文档访问被安全策略拦截".to_string()));
+        return Err(AppError::SecurityError(
+            "文档访问被安全策略拦截".to_string(),
+        ));
     }
 
     // Ensure it is allowed in scope
