@@ -8,7 +8,7 @@ This report documents the verification, safety audits, and completion status of 
 - **Base Branch:** `codex/milestone-0-closure-v2`
 - **Base Commit:** `bd4c90f7730b93590994c993b4a904ddc1753a23`
 - **Target GitHub Repository:** `https://github.com/MelloNot404/yantu-vault`
-- **Build Environment:** Windows 10/11 x64, Rust/Tauri 2.11, Node/Vite 7.3
+- **Build Environment:** Windows 10/11 x64, Rust/Tauri 2.11, Node 22+ / Vite 7.3
 
 ### Takeover Audit (接管时现场状态)
 
@@ -31,6 +31,7 @@ This report documents the verification, safety audits, and completion status of 
 
 - 修复全部 9 处 `clippy::field_reassign_with_default` 错误
 - 补全 CI：增加 `cargo clippy -D warnings`、`npm test -- --run`、`npm run tauri build`、`actions/upload-artifact@v4`；修正 `${{ runner.os }}` key
+- 修复 CI Node 版本：`pdfjs-dist` v6 依赖 `Promise.withResolvers`，GitHub Actions Node 20 不兼容，CI 已升级至 Node 22 LTS
 - 更新本 Closure Report
 
 ---
@@ -68,7 +69,7 @@ This report documents the verification, safety audits, and completion status of 
 | Tauri Production Build | **PASS** | `npm run tauri build`（本地 v2 运行，v3 push 后触发 CI） | MSI + NSIS 生成于 `src-tauri/target/release/bundle/` |
 | 符号链接 / junction 逃逸测试 | **BLOCKED** | 测试环境无创建符号链接权限 | 需管理员权限创建 symlink，CI Windows runner 默认受限 |
 | Windows 125%/150% DPI 显示缩放 | **NOT TESTED** | 无法在 headless 环境模拟 GUI DPI 切换 | 需人工在目标 Windows 设备上验证 |
-| GitHub Actions run | **NOT TESTED** | 推送 `codex/milestone-0-closure-v3` 后自动触发 | 推送后在 GitHub Actions 页面确认 |
+| GitHub Actions run | **PENDING** | 推送 `codex/milestone-0-closure-v3` 后自动触发 | 首次 run `29126669773` 因 Node 20 不支持 `Promise.withResolvers` 失败；CI 已升级 Node 22，待新 run 确认 |
 
 ---
 
@@ -144,7 +145,7 @@ Commits to be made on `codex/milestone-0-closure-v3`:
 | :--- | :--- | :--- |
 | 符号链接 / Windows junction 逃逸 | BLOCKED | 测试环境无 SeCreateSymbolicLinkPrivilege 权限 |
 | Windows DPI 125%/150% 显示缩放 | NOT TESTED | Headless 环境无法模拟系统级 DPI 切换，需人工在目标机器验证 |
-| GitHub Actions run ID + conclusion | NOT TESTED | 需推送后在 Actions 页面获取，将在推送后补充 |
+| GitHub Actions run ID + conclusion | PENDING | 首次 run `29126669773` 前端测试失败，根因是 CI Node 20 不支持 `Promise.withResolvers`；已升级 Node 22，待重新推送后补充新 run 结论 |
 | `npm run tauri dev` 完整人工流程 | NOT TESTED | 完整 `首次启动→导入PDF→框选保存→重启恢复→点击跳转` 流程需人工在 GUI 环境执行 |
 
 ---
@@ -157,9 +158,9 @@ Commits to be made on `codex/milestone-0-closure-v3`:
 | Rust 测试全部通过 | ✅ 11/11 |
 | cargo clippy -D warnings 无错误 | ✅ |
 | cargo fmt --check 通过 | ✅ |
-| Tauri production build 成功 | ✅（本地 v2 已验证，v3 CI pending push） |
+| Tauri production build 成功 | ✅（本地 v2 已验证，CI Node 22 run 待确认） |
 | 故障注入测试覆盖全失败点 | ✅ |
 | 一致性扫描测试覆盖全场景 | ✅ |
-| GitHub Actions CI 成功 | ⏳ 待推送后确认 |
+| GitHub Actions CI 成功 | ⏳ 首次 run 因 Node 20/pdfjs 不兼容失败；Node 22 修复后待确认 |
 
-**结论：本地验证全部通过。推送 `codex/milestone-0-closure-v3` 并等待 GitHub Actions 成功后，Milestone 0 Closure v3 正式完成，可进入 Milestone 1。**
+**结论：本地验证全部通过。首次 GitHub Actions run 暴露 CI Node 20 与 `pdfjs-dist` v6 的 `Promise.withResolvers` 不兼容；工作流已升级到 Node 22。等待新 GitHub Actions run 成功后，Milestone 0 Closure v3 正式完成，可进入 Milestone 1。**
