@@ -6,6 +6,7 @@ import * as pdfjs from "pdfjs-dist";
 import "./App.css";
 import { viewportRectToNormalizedPdfRect, normalizedPdfRectToViewportRect } from "./features/pdf-reader/coordinates";
 import { renderCrop } from "./features/pdf-reader/renderCrop";
+import { classifyPdfLoadError, getPdfLoadErrorMessage, type PdfLoadErrorKind } from "./features/pdf-reader/pdfErrors";
 
 // Configure PDF.js worker
 import pdfjsWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
@@ -67,6 +68,7 @@ export default function App() {
   const [docQuestions, setDocQuestions] = useState<QuestionCard[]>([]);
   const [selectedQuestion, setSelectedQuestion] = useState<QuestionCard | null>(null);
   const [importStatusText, setImportStatusText] = useState<string>("");
+  const [pdfLoadErrorKind, setPdfLoadErrorKind] = useState<PdfLoadErrorKind | null>(null);
 
   // PDF reading state
   const [pdfDoc, setPdfDoc] = useState<pdfjs.PDFDocumentProxy | null>(null);
@@ -130,7 +132,7 @@ export default function App() {
       }
     } catch (e: any) {
       console.error(e);
-      setInitError(e.userFriendlyMessage || JSON.stringify(e));
+      setInitError(e.userFriendlyMessage || (e instanceof Error ? e.message : JSON.stringify(e)));
     }
   };
 
@@ -200,7 +202,8 @@ export default function App() {
   };
 
   const handleSelectDoc = async (doc: Document) => {
-    setSelectedDoc(doc);
+        setSelectedDoc(doc);
+        setPdfLoadErrorKind(null);
     try {
       await invoke("open_document", { documentId: doc.id });
     } catch (e) {
@@ -247,6 +250,7 @@ export default function App() {
     const loadPdfFile = async () => {
       try {
         setImportStatusText("正在加载文档...");
+        setPdfLoadErrorKind(null);
         const absolutePath = await invoke<string>("get_document_path", { documentId: selectedDoc.id });
         const assetUrl = convertFileSrc(absolutePath);
         
@@ -273,19 +277,23 @@ export default function App() {
         setImportStatusText("");
       } catch (e: any) {
         console.error(e);
-        const msg = e.userFriendlyMessage || JSON.stringify(e);
-        setImportStatusText(`加载PDF失败: ${msg}`);
+        const kind = classifyPdfLoadError(e);
+        setPdfLoadErrorKind(kind);
+        setPdfDoc(null);
+        setTotalPages(0);
+        setImportStatusText(getPdfLoadErrorMessage(kind));
         try {
-          await invoke("mark_document_failed", { documentId: selectedDoc.id });
-          const docsList = await invoke<Document[]>("get_documents");
-          setDocuments(docsList);
-          if (docsList.length > 0) {
-            setSelectedDoc(docsList[0]);
-          } else {
-            setSelectedDoc(null);
+          if (kind === "missing") {
+            await invoke("mark_document_missing", { documentId: selectedDoc.id });
+            setDocuments((prev) => prev.map((doc) => doc.id === selectedDoc.id ? { ...doc, import_status: "missing" } : doc));
+            setSelectedDoc((prev) => prev && prev.id === selectedDoc.id ? { ...prev, import_status: "missing" } : prev);
+          } else if (kind === "password_required") {
+            await invoke("update_document_metadata_status", { documentId: selectedDoc.id, status: "password_required" });
+          } else if (kind === "invalid") {
+            await invoke("update_document_metadata_status", { documentId: selectedDoc.id, status: "invalid" });
           }
         } catch (err) {
-          console.error("Failed to mark document as failed:", err);
+          console.error("Failed to update document load status:", err);
         }
       }
     };
@@ -443,6 +451,14 @@ export default function App() {
   };
 
   // Jump to specific page and highlight crop selection
+  const retryLoadSelectedDocument = () => {
+    if (selectedDoc) {
+      const doc = selectedDoc;
+      setSelectedDoc(null);
+      setTimeout(() => setSelectedDoc(doc), 0);
+    }
+  };
+
   const handleSelectQuestion = (q: QuestionCard) => {
     setSelectedQuestion(q);
     setCurrentPageNum(q.page_number);
@@ -578,7 +594,7 @@ export default function App() {
                       >
                         <div className="question-title">{q.title}</div>
                         <div className="question-meta">页码: {q.page_number} | 旋转: {q.page_rotation}°</div>
-                        {imageUrl && (
+                        {imageUrl ? (
                           <div className="question-thumbnail-container" style={{ marginTop: "8px" }}>
                             <img
                               src={imageUrl}
@@ -587,6 +603,8 @@ export default function App() {
                               style={{ maxWidth: "100%", maxHeight: "100px", objectFit: "contain", borderRadius: "4px", border: "1px solid #444", display: "block" }}
                             />
                           </div>
+                        ) : (
+                          <div className="thumbnail-missing" style={{ marginTop: "8px", fontSize: "0.85em", color: "#999" }}>缩略图缺失</div>
                         )}
                       </div>
                     );
@@ -647,6 +665,15 @@ export default function App() {
                   {isCropMode && (
                     <div className="crop-tip">
                       进入截题模式：按住鼠标左键并在PDF页面内拖动。Esc退出，确认后保存。
+                    </div>
+                  )}
+
+                  {pdfLoadErrorKind && (
+                    <div className="error-box" role="alert" style={{ marginBottom: "12px" }}>
+                      <strong>{getPdfLoadErrorMessage(pdfLoadErrorKind)}</strong>
+                      {(pdfLoadErrorKind === "worker_error" || pdfLoadErrorKind === "temporary" || pdfLoadErrorKind === "unknown") && (
+                        <button className="btn btn-secondary" onClick={retryLoadSelectedDocument} style={{ marginLeft: "12px" }}>重新加载</button>
+                      )}
                     </div>
                   )}
 
