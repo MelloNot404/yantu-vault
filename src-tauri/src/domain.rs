@@ -39,4 +39,5 @@ pub struct QuestionCard {
     pub updated_at: String,
     // Joined primary asset info
     pub relative_path: String,
+    pub absolute_path: Option<String>,
 }

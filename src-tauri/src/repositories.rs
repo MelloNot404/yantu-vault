@@ -5,7 +5,10 @@ use sqlx::{Row, SqlitePool};
 pub struct DocumentRepository;
 
 impl DocumentRepository {
-    pub async fn insert_document(pool: &SqlitePool, doc: &Document) -> Result<(), AppError> {
+    pub async fn insert_document_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        doc: &Document,
+    ) -> Result<(), AppError> {
         sqlx::query(
             "INSERT INTO documents (
                 id, category_id, title, original_filename, storage_mode, 
@@ -32,9 +35,16 @@ impl DocumentRepository {
         .bind(&doc.updated_at)
         .bind(&doc.import_status)
         .bind("clean")
-        .execute(pool)
+        .execute(&mut **tx)
         .await?;
 
+        Ok(())
+    }
+
+    pub async fn insert_document(pool: &SqlitePool, doc: &Document) -> Result<(), AppError> {
+        let mut tx = pool.begin().await?;
+        Self::insert_document_in_tx(&mut tx, doc).await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -120,26 +130,56 @@ impl DocumentRepository {
             .await?;
         Ok(())
     }
+
+    pub async fn get_all_documents(pool: &SqlitePool) -> Result<Vec<Document>, AppError> {
+        let rows = sqlx::query(
+            "SELECT * FROM documents 
+             WHERE (import_status = 'ready' OR import_status = 'missing') 
+               AND deleted_at IS NULL 
+             ORDER BY last_opened_at DESC, created_at DESC"
+        )
+        .fetch_all(pool)
+        .await?;
+
+        let mut docs = Vec::new();
+        for r in rows {
+            docs.push(Document {
+                id: r.get("id"),
+                category_id: r.get("category_id"),
+                title: r.get("title"),
+                original_filename: r.get("original_filename"),
+                storage_mode: r.get("storage_mode"),
+                original_path: r.get("original_path"),
+                managed_relative_path: r.get("managed_relative_path"),
+                file_hash: r.get("file_hash"),
+                file_size: r.get("file_size"),
+                page_count: r.get("page_count"),
+                last_page: r.get("last_page"),
+                last_position: r.get("last_position"),
+                cover_relative_path: r.get("cover_relative_path"),
+                is_favorite: r.get("is_favorite"),
+                created_at: r.get("created_at"),
+                updated_at: r.get("updated_at"),
+                import_status: r.get("import_status"),
+            });
+        }
+        Ok(docs)
+    }
 }
 
 pub struct QuestionRepository;
 
 impl QuestionRepository {
-    /// Inserts a question card and its primary asset inside a transaction.
-    /// Rollbacks database changes if any SQL queries fail.
     #[allow(clippy::too_many_arguments)]
-    pub async fn insert_question_card_with_asset(
-        pool: &SqlitePool,
+    pub async fn insert_card_and_asset_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         card: &QuestionCard,
         asset_id: &str,
-        relative_path: &str,
         file_size: i64,
         file_hash: &str,
         width: i32,
         height: i32,
     ) -> Result<(), AppError> {
-        let mut tx = pool.begin().await?;
-
         // 1. Insert Question Card
         sqlx::query(
             "INSERT INTO question_cards (
@@ -162,7 +202,7 @@ impl QuestionRepository {
         .bind(&card.status)
         .bind(&card.created_at)
         .bind(&card.updated_at)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
 
         // 2. Insert Primary Question Asset
@@ -175,15 +215,42 @@ impl QuestionRepository {
         .bind(asset_id)
         .bind(&card.id)
         .bind("question")
-        .bind(relative_path)
+        .bind(&card.relative_path)
         .bind(width)
         .bind(height)
         .bind(file_size)
         .bind(file_hash)
         .bind(&card.created_at)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
 
+        Ok(())
+    }
+
+    /// Inserts a question card and its primary asset inside a transaction.
+    /// Rollbacks database changes if any SQL queries fail.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_question_card_with_asset(
+        pool: &SqlitePool,
+        card: &QuestionCard,
+        asset_id: &str,
+        _relative_path: &str,
+        file_size: i64,
+        file_hash: &str,
+        width: i32,
+        height: i32,
+    ) -> Result<(), AppError> {
+        let mut tx = pool.begin().await?;
+        Self::insert_card_and_asset_in_tx(
+            &mut tx,
+            card,
+            asset_id,
+            file_size,
+            file_hash,
+            width,
+            height,
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -220,6 +287,7 @@ impl QuestionRepository {
                 created_at: r.get("created_at"),
                 updated_at: r.get("updated_at"),
                 relative_path: r.get("relative_path"),
+                absolute_path: None,
             });
         }
         Ok(cards)

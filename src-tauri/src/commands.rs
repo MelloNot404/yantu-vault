@@ -3,6 +3,7 @@ use crate::domain::{Document, QuestionCard};
 use crate::errors::AppError;
 use crate::filesystem;
 use crate::repositories::{DocumentRepository, ImportJobRepository, QuestionRepository};
+use crate::security::VaultPathPolicy;
 use crate::AppState;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -95,7 +96,7 @@ pub async fn import_document(
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<Document, AppError> {
-    // Acquire read lock (multiple imports or card writes can run in parallel, but not during backups)
+    // Acquire read lock
     let _read_guard = state.write_lock.read().await;
 
     let pool_guard = state.db_pool.lock().await;
@@ -116,8 +117,35 @@ pub async fn import_document(
         )));
     }
 
-    // Calculate metadata
+    // 1. Validate PDF file properties
     let file_size = fs::metadata(src_path)?.len() as i64;
+    if file_size == 0 {
+        return Err(AppError::FileSystemError("PDF文件不能为空".to_string()));
+    }
+    // Limit size to 500MB
+    if file_size > 500 * 1024 * 1024 {
+        return Err(AppError::FileSystemError("PDF文件超过500MB大小限制".to_string()));
+    }
+
+    let ext = src_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext != "pdf" {
+        return Err(AppError::FileSystemError("文件扩展名必须为.pdf".to_string()));
+    }
+
+    // Validate PDF magic bytes: %PDF-
+    let mut file = fs::File::open(src_path)?;
+    let mut magic = [0u8; 4];
+    use std::io::Read;
+    if file.read_exact(&mut magic).is_err() || &magic != b"%PDF" {
+        return Err(AppError::FileSystemError(
+            "非法的PDF格式头，必须以%PDF开头".to_string(),
+        ));
+    }
+
     let file_hash = compute_file_sha256(src_path)
         .map_err(|e| AppError::FileSystemError(format!("计算文件哈希失败: {}", e)))?;
 
@@ -127,10 +155,10 @@ pub async fn import_document(
     }
 
     let doc_id = Uuid::new_v4().to_string();
-    let temp_name = format!("temp_{}.pdf.tmp", doc_id);
+    let temp_name = format!("{}.tmp", doc_id);
     let temp_file_path = Path::new(vault_path)
-        .join("library")
-        .join("pdf")
+        .join("staging")
+        .join("imports")
         .join(&temp_name);
     let final_name = format!("{}.pdf", doc_id);
     let final_file_path = Path::new(vault_path)
@@ -148,43 +176,35 @@ pub async fn import_document(
     )
     .await?;
 
-    // Copy file with cleanup rollback
+    // 2. Copy PDF file to staging folder
     ImportJobRepository::update_job_status(pool, &doc_id, "copying", None).await?;
-    let copy_result = (|| -> Result<(), AppError> {
-        fs::copy(src_path, &temp_file_path)?;
-
-        // Validate size and hash of copied file
-        let copied_size = fs::metadata(&temp_file_path)?.len() as i64;
-        if copied_size != file_size {
-            return Err(AppError::FileSystemError("复制文件大小不匹配".to_string()));
-        }
-        let copied_hash = compute_file_sha256(&temp_file_path)?;
-        if copied_hash != file_hash {
-            return Err(AppError::FileSystemError("复制文件哈希不匹配".to_string()));
-        }
-
-        // Atomic rename
-        fs::rename(&temp_file_path, &final_file_path)?;
-        Ok(())
-    })();
-
-    if let Err(e) = copy_result {
-        // Cleanup temp file on failure
-        if temp_file_path.exists() {
-            let _ = fs::remove_file(&temp_file_path);
-        }
-        ImportJobRepository::update_job_status(pool, &doc_id, "failed", Some(&e.to_string()))
-            .await?;
-        return Err(e);
+    if let Err(e) = fs::copy(src_path, &temp_file_path) {
+        let _ = fs::remove_file(&temp_file_path);
+        ImportJobRepository::update_job_status(pool, &doc_id, "failed", Some(&e.to_string())).await?;
+        return Err(AppError::FileSystemError(format!("复制文件到Staging失败: {}", e)));
     }
 
-    // Dynamic scope allow for this specific file path
-    app_handle.fs_scope().allow_file(&final_file_path)?;
-    app_handle
-        .asset_protocol_scope()
-        .allow_file(&final_file_path)?;
+    // Validate size and hash of copied file
+    let copied_size = fs::metadata(&temp_file_path)?.len() as i64;
+    if copied_size != file_size {
+        let _ = fs::remove_file(&temp_file_path);
+        return Err(AppError::FileSystemError("Staging复制文件大小不匹配".to_string()));
+    }
+    let copied_hash = compute_file_sha256(&temp_file_path)?;
+    if copied_hash != file_hash {
+        let _ = fs::remove_file(&temp_file_path);
+        return Err(AppError::FileSystemError("Staging复制文件哈希不匹配".to_string()));
+    }
 
-    // Create Document record
+    // 3. Open DB Transaction
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = fs::remove_file(&temp_file_path);
+            return Err(AppError::DatabaseError(format!("无法开启数据库事务: {}", e)));
+        }
+    };
+
     let original_filename = src_path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -216,8 +236,47 @@ pub async fn import_document(
         import_status: "ready".to_string(),
     };
 
-    DocumentRepository::insert_document(pool, &doc).await?;
-    ImportJobRepository::delete_job(pool, &doc_id).await?;
+    // 4. Create Document record in transaction
+    let db_result = DocumentRepository::insert_document_in_tx(&mut tx, &doc).await;
+    if let Err(e) = db_result {
+        let _ = tx.rollback().await;
+        if temp_file_path.exists() {
+            let _ = fs::remove_file(&temp_file_path);
+        }
+        return Err(e);
+    }
+
+    // 5. Atomic rename staging file to final library folder
+    if let Err(e) = fs::rename(&temp_file_path, &final_file_path) {
+        let _ = tx.rollback().await;
+        if temp_file_path.exists() {
+            let _ = fs::remove_file(&temp_file_path);
+        }
+        return Err(AppError::FileSystemError(format!(
+            "重命名文件到library失败: {}",
+            e
+        )));
+    }
+
+    // 6. Commit database transaction
+    if let Err(e) = tx.commit().await {
+        if final_file_path.exists() {
+            let _ = fs::remove_file(&final_file_path);
+        }
+        if temp_file_path.exists() {
+            let _ = fs::remove_file(&temp_file_path);
+        }
+        return Err(AppError::DatabaseError(format!("提交导入文档事务失败: {}", e)));
+    }
+
+    // 7. Delete import job record
+    let _ = ImportJobRepository::delete_job(pool, &doc_id).await;
+
+    // Dynamic scope allow for this specific file path
+    app_handle.fs_scope().allow_file(&final_file_path)?;
+    app_handle
+        .asset_protocol_scope()
+        .allow_file(&final_file_path)?;
 
     Ok(doc)
 }
@@ -247,11 +306,62 @@ pub async fn save_question_card(
     page_rotation: i32,
     title: String,
     image_bytes: Vec<u8>,
+    mime_type: String,
     width: i32,
     height: i32,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, AppError> {
     let _read_guard = state.write_lock.read().await;
+
+    // 1. Inputs validation
+    // Limit image size to 10MB
+    if image_bytes.len() > 10 * 1024 * 1024 {
+        return Err(AppError::FileSystemError(
+            "图片文件大小超过10MB限制".to_string(),
+        ));
+    }
+
+    // Validate MIME type
+    if mime_type != "image/webp" && mime_type != "image/png" {
+        return Err(AppError::FileSystemError(format!(
+            "不支持的图片格式: {}",
+            mime_type
+        )));
+    }
+
+    // Check magic bytes match MIME
+    if mime_type == "image/webp" {
+        if image_bytes.len() < 12 || &image_bytes[0..4] != b"RIFF" || &image_bytes[8..12] != b"WEBP" {
+            return Err(AppError::FileSystemError("WebP图片魔数校验失败".to_string()));
+        }
+    } else if mime_type == "image/png" {
+        if image_bytes.len() < 4 || &image_bytes[0..4] != b"\x89PNG" {
+            return Err(AppError::FileSystemError("PNG图片魔数校验失败".to_string()));
+        }
+    }
+
+    // Validate size dimensions
+    if width <= 0 || width > 4096 || height <= 0 || height > 4096 {
+        return Err(AppError::FileSystemError(
+            "图片尺寸超出1~4096像素限制范围".to_string(),
+        ));
+    }
+
+    // Validate crop coordinates (allowing 1e-4 rounding tolerancing)
+    if crop_x < 0.0 || crop_y < 0.0 || crop_width <= 0.0 || crop_height <= 0.0 
+       || (crop_x + crop_width) > 1.0001 || (crop_y + crop_height) > 1.0001 {
+        return Err(AppError::FileSystemError(
+            "框选坐标超出合理边界 [0, 1] 范围".to_string(),
+        ));
+    }
+
+    // Validate page rotation
+    if page_rotation != 0 && page_rotation != 90 && page_rotation != 180 && page_rotation != 270 {
+        return Err(AppError::FileSystemError(format!(
+            "不支持的页面旋转角度: {}",
+            page_rotation
+        )));
+    }
 
     let pool_guard = state.db_pool.lock().await;
     let pool = pool_guard
@@ -263,49 +373,75 @@ pub async fn save_question_card(
         .as_ref()
         .ok_or_else(|| AppError::FileSystemError("Vault未初始化".to_string()))?;
 
-    // Verify document exists
+    // Verify document exists and page number is valid
     let doc = DocumentRepository::get_document_by_id(pool, &document_id)
         .await?
         .ok_or_else(|| AppError::MissingDocumentError("关联文档不存在".to_string()))?;
+
+    if let Some(count) = doc.page_count {
+        if page_number <= 0 || page_number > count {
+            return Err(AppError::FileSystemError(format!(
+                "页码 {} 超出文档最大页数限制 {}",
+                page_number, count
+            )));
+        }
+    } else if page_number <= 0 {
+        return Err(AppError::FileSystemError("页码必须大于0".to_string()));
+    }
 
     // Generate IDs
     let question_uuid = Uuid::new_v4().to_string();
     let asset_uuid = Uuid::new_v4().to_string();
 
-    // Determine extension (support WebP & PNG)
-    let ext = if image_bytes.len() > 4 && &image_bytes[0..4] == b"RIFF" {
-        "webp"
-    } else if image_bytes.len() > 4 && &image_bytes[0..4] == b"\x89PNG" {
-        "png"
-    } else {
-        "webp"
-    };
+    let ext = if mime_type == "image/png" { "png" } else { "webp" };
+    let final_filename = format!("{}.{}", question_uuid, ext);
+    let relative_path = format!("assets/questions/{}", final_filename);
 
-    let filename = format!("{}.{}", question_uuid, ext);
-    let relative_path = format!("assets/questions/{}", filename);
-    let temp_filename = format!("{}.{}.tmp", question_uuid, ext);
-    let temp_filepath = Path::new(vault_path)
-        .join("assets")
+    let staging_filename = format!("{}.tmp", question_uuid);
+    let staging_filepath = Path::new(vault_path)
+        .join("staging")
         .join("questions")
-        .join(&temp_filename);
+        .join(&staging_filename);
     let final_filepath = Path::new(vault_path)
         .join("assets")
         .join("questions")
-        .join(&filename);
+        .join(&final_filename);
 
-    // Save image to temp file
-    fs::write(&temp_filepath, &image_bytes)?;
-
-    // Sync to disk to ensure integrity
-    {
-        let file = fs::File::open(&temp_filepath)?;
-        file.sync_all()?;
+    // 2. Write image file to staging folder
+    if let Err(e) = fs::write(&staging_filepath, &image_bytes) {
+        return Err(AppError::FileSystemError(format!(
+            "无法写入Staging错题文件: {}",
+            e
+        )));
     }
+
+    // Force flush/sync staging file to disk
+    let sync_result = (|| -> Result<(), std::io::Error> {
+        let file = fs::File::open(&staging_filepath)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = sync_result {
+        let _ = fs::remove_file(&staging_filepath);
+        return Err(AppError::FileSystemError(format!(
+            "同步Staging文件失败: {}",
+            e
+        )));
+    }
+
+    // 3. Open SQLite Transaction
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = fs::remove_file(&staging_filepath);
+            return Err(AppError::DatabaseError(format!("无法开启数据库事务: {}", e)));
+        }
+    };
 
     let file_size = image_bytes.len() as i64;
     let file_hash = compute_sha256(&image_bytes);
-
     let now = chrono::Utc::now().to_rfc3339();
+
     let card = QuestionCard {
         id: question_uuid.clone(),
         document_id: doc.id,
@@ -322,14 +458,14 @@ pub async fn save_question_card(
         created_at: now.clone(),
         updated_at: now,
         relative_path: relative_path.clone(),
+        absolute_path: None,
     };
 
-    // Insert into DB inside a transaction & rename file
-    let db_result = QuestionRepository::insert_question_card_with_asset(
-        pool,
+    // 4. Insert question card & asset in transaction
+    let db_result = QuestionRepository::insert_card_and_asset_in_tx(
+        &mut tx,
         &card,
         &asset_uuid,
-        &relative_path,
         file_size,
         &file_hash,
         width,
@@ -337,27 +473,42 @@ pub async fn save_question_card(
     )
     .await;
 
-    match db_result {
-        Ok(_) => {
-            // Rename to final file path
-            if let Err(e) = fs::rename(&temp_filepath, &final_filepath) {
-                // rename failed, try to cleanup and return error
-                let _ = fs::remove_file(&temp_filepath);
-                return Err(AppError::FileSystemError(format!(
-                    "无法完成文件原子重命名: {}",
-                    e
-                )));
-            }
-            Ok(question_uuid)
+    if let Err(e) = db_result {
+        let _ = tx.rollback().await;
+        if staging_filepath.exists() {
+            let _ = fs::remove_file(&staging_filepath);
         }
-        Err(e) => {
-            // Cleanup temp file on SQL failure
-            if temp_filepath.exists() {
-                let _ = fs::remove_file(&temp_filepath);
-            }
-            Err(e)
-        }
+        return Err(e);
     }
+
+    // 5. Atomic rename staging file to final destination
+    if let Err(e) = fs::rename(&staging_filepath, &final_filepath) {
+        let _ = tx.rollback().await;
+        if staging_filepath.exists() {
+            let _ = fs::remove_file(&staging_filepath);
+        }
+        return Err(AppError::FileSystemError(format!(
+            "无法完成错题文件原子重命名: {}",
+            e
+        )));
+    }
+
+    // 6. Commit database transaction
+    if let Err(e) = tx.commit().await {
+        // Rollback failed commit, delete both staging and final files
+        if final_filepath.exists() {
+            let _ = fs::remove_file(&final_filepath);
+        }
+        if staging_filepath.exists() {
+            let _ = fs::remove_file(&staging_filepath);
+        }
+        return Err(AppError::DatabaseError(format!(
+            "提交错题卡事务失败: {}",
+            e
+        )));
+    }
+
+    Ok(question_uuid)
 }
 
 #[tauri::command]
@@ -369,7 +520,98 @@ pub async fn get_question_cards(
     let pool = pool_guard
         .as_ref()
         .ok_or_else(|| AppError::DatabaseError("数据库未初始化".to_string()))?;
-    QuestionRepository::get_questions_by_document(pool, &document_id).await
+
+    let path_guard = state.vault_path.lock().await;
+    let vault_path = path_guard
+        .as_ref()
+        .ok_or_else(|| AppError::FileSystemError("Vault未初始化".to_string()))?;
+
+    let mut cards = QuestionRepository::get_questions_by_document(pool, &document_id).await?;
+    for card in &mut cards {
+        let abs_path = Path::new(vault_path).join(&card.relative_path);
+        if abs_path.exists() {
+            card.absolute_path = Some(abs_path.to_string_lossy().to_string());
+        } else {
+            card.absolute_path = None;
+        }
+    }
+    Ok(cards)
+}
+
+#[tauri::command]
+pub async fn get_documents(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<Document>, AppError> {
+    let pool_guard = state.db_pool.lock().await;
+    let pool = pool_guard
+        .as_ref()
+        .ok_or_else(|| AppError::DatabaseError("数据库未初始化".to_string()))?;
+
+    let path_guard = state.vault_path.lock().await;
+    let vault_path = path_guard
+        .as_ref()
+        .ok_or_else(|| AppError::FileSystemError("Vault未初始化".to_string()))?;
+
+    let mut docs = DocumentRepository::get_all_documents(pool).await?;
+
+    for doc in &mut docs {
+        let abs_path = if doc.storage_mode == "managed" {
+            if let Some(ref relative) = doc.managed_relative_path {
+                Path::new(vault_path).join(relative)
+            } else {
+                continue;
+            }
+        } else {
+            if let Some(ref orig) = doc.original_path {
+                PathBuf::from(orig)
+            } else {
+                continue;
+            }
+        };
+
+        if !abs_path.exists() {
+            if doc.import_status != "missing" {
+                sqlx::query("UPDATE documents SET import_status = ?, missing_since = ?, updated_at = ? WHERE id = ?")
+                    .bind("missing")
+                    .bind(chrono::Utc::now().to_rfc3339())
+                    .bind(chrono::Utc::now().to_rfc3339())
+                    .bind(&doc.id)
+                    .execute(pool)
+                    .await?;
+                doc.import_status = "missing".to_string();
+            }
+        } else if doc.import_status == "missing" {
+            sqlx::query("UPDATE documents SET import_status = ?, missing_since = NULL, updated_at = ? WHERE id = ?")
+                .bind("ready")
+                .bind(chrono::Utc::now().to_rfc3339())
+                .bind(&doc.id)
+                .execute(pool)
+                .await?;
+            doc.import_status = "ready".to_string();
+        }
+    }
+
+    Ok(docs)
+}
+
+#[tauri::command]
+pub async fn open_document(
+    document_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    let pool_guard = state.db_pool.lock().await;
+    let pool = pool_guard
+        .as_ref()
+        .ok_or_else(|| AppError::DatabaseError("数据库未初始化".to_string()))?;
+
+    sqlx::query("UPDATE documents SET last_opened_at = ?, updated_at = ? WHERE id = ?")
+        .bind(chrono::Utc::now().to_rfc3339())
+        .bind(chrono::Utc::now().to_rfc3339())
+        .bind(&document_id)
+        .execute(pool)
+        .await?;
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -418,8 +660,71 @@ pub async fn get_document_path(
     Ok(abs_path.to_string_lossy().to_string())
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
+pub struct ScopeVerificationResult {
+    pub fs_scope_allowed: bool,
+    pub asset_scope_allowed: bool,
+    pub policy_allowed: bool,
+}
+
 #[tauri::command]
-pub fn verify_path_scope(path: String, app_handle: tauri::AppHandle) -> bool {
+pub async fn verify_path_scope(
+    path: String,
+    state: tauri::State<'_, AppState>,
+    app_handle: tauri::AppHandle,
+) -> Result<ScopeVerificationResult, AppError> {
     let p = Path::new(&path);
-    app_handle.fs_scope().is_allowed(p)
+
+    let path_guard = state.vault_path.lock().await;
+    let vault_path = path_guard
+        .as_ref()
+        .ok_or_else(|| AppError::FileSystemError("Vault未初始化".to_string()))?;
+
+    let fs_scope_allowed = app_handle.fs_scope().is_allowed(p);
+    let asset_scope_allowed = app_handle.asset_protocol_scope().is_allowed(p);
+    let policy_allowed = VaultPathPolicy::is_allowed(vault_path, &path);
+
+    Ok(ScopeVerificationResult {
+        fs_scope_allowed,
+        asset_scope_allowed,
+        policy_allowed,
+    })
+}
+
+#[tauri::command]
+pub async fn mark_document_failed(
+    document_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    let pool_guard = state.db_pool.lock().await;
+    let pool = pool_guard
+        .as_ref()
+        .ok_or_else(|| AppError::DatabaseError("数据库未初始化".to_string()))?;
+
+    let path_guard = state.vault_path.lock().await;
+    let vault_path = path_guard
+        .as_ref()
+        .ok_or_else(|| AppError::FileSystemError("Vault未初始化".to_string()))?;
+
+    let doc = DocumentRepository::get_document_by_id(pool, &document_id)
+        .await?
+        .ok_or_else(|| AppError::MissingDocumentError("找不到关联文档".to_string()))?;
+
+    if doc.storage_mode == "managed" {
+        if let Some(ref relative) = doc.managed_relative_path {
+            let abs_path = std::path::Path::new(vault_path).join(relative);
+            if abs_path.exists() {
+                let _ = std::fs::remove_file(&abs_path);
+            }
+        }
+    }
+
+    sqlx::query("UPDATE documents SET import_status = ?, updated_at = ? WHERE id = ?")
+        .bind("failed")
+        .bind(chrono::Utc::now().to_rfc3339())
+        .bind(&document_id)
+        .execute(pool)
+        .await?;
+
+    Ok(())
 }

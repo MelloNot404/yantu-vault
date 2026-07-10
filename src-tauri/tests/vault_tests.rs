@@ -69,6 +69,7 @@ async fn test_vault_persistence_roundtrip() -> Result<(), AppError> {
         created_at: now.clone(),
         updated_at: now.clone(),
         relative_path: format!("assets/questions/{}.webp", question_id),
+        absolute_path: None,
     };
 
     // Simulate writing crop image file
@@ -135,7 +136,20 @@ async fn test_vault_persistence_roundtrip() -> Result<(), AppError> {
 
     // Close pool and clean up files
     new_pool.close().await;
-    fs::remove_dir_all(&temp_vault_dir)?;
+    
+    // Use retry loop with sleep for Windows handle lock releases
+    let mut retries = 5;
+    while retries > 0 {
+        if let Err(e) = fs::remove_dir_all(&temp_vault_dir) {
+            retries -= 1;
+            if retries == 0 {
+                return Err(e.into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        } else {
+            break;
+        }
+    }
 
     Ok(())
 }

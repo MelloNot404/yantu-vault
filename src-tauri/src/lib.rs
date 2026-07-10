@@ -5,6 +5,7 @@ pub mod domain;
 pub mod errors;
 pub mod filesystem;
 pub mod repositories;
+pub mod security;
 
 use commands::*;
 use sqlx::SqlitePool;
@@ -36,7 +37,10 @@ pub fn run() {
             save_question_card,
             get_question_cards,
             get_document_path,
-            verify_path_scope
+            verify_path_scope,
+            get_documents,
+            open_document,
+            mark_document_failed
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

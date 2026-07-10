@@ -97,6 +97,8 @@ pub fn initialize_vault_directories(vault_path: &str) -> Result<(), AppError> {
         "assets/handwriting",
         "assets/thumbnails",
         "backups",
+        "staging/questions",
+        "staging/imports",
     ];
 
     for subdir in &subdirs {

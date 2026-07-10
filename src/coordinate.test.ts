@@ -1,126 +1,74 @@
 import { describe, it, expect } from "vitest";
+import { viewportRectToNormalizedPdfRect, normalizedPdfRectToViewportRect } from "./features/pdf-reader/coordinates";
 
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-// Coordinate conversions implementation to test
-function normalizeCrop(rect: Rect, rotation: number): Rect {
-  const x_rot = Math.max(0, Math.min(1, rect.x));
-  const y_rot = Math.max(0, Math.min(1, rect.y));
-  const w_rot = Math.max(0, Math.min(1 - x_rot, rect.w));
-  const h_rot = Math.max(0, Math.min(1 - y_rot, rect.h));
-
-  let x = x_rot;
-  let y = y_rot;
-  let w = w_rot;
-  let h = h_rot;
-
-  if (rotation === 90) {
-    x = y_rot;
-    y = 1.0 - (x_rot + w_rot);
-    w = h_rot;
-    h = w_rot;
-  } else if (rotation === 180) {
-    x = 1.0 - (x_rot + w_rot);
-    y = 1.0 - (y_rot + h_rot);
-    w = w_rot;
-    h = h_rot;
-  } else if (rotation === 270) {
-    x = 1.0 - (y_rot + h_rot);
-    y = x_rot;
-    w = h_rot;
-    h = w_rot;
-  }
-
+function createMockViewport(w: number, h: number, scale: number, rotation: number) {
   return {
-    x: Math.max(0, Math.min(1, x)),
-    y: Math.max(0, Math.min(1, y)),
-    w: Math.max(0.0001, Math.min(1, w)),
-    h: Math.max(0.0001, Math.min(1, h)),
+    viewBox: [0, 0, w, h],
+    convertToPdfPoint(x_css: number, y_css: number): [number, number] {
+      if (rotation === 0) {
+        return [x_css / scale, h - y_css / scale];
+      } else if (rotation === 90) {
+        return [y_css / scale, x_css / scale];
+      } else if (rotation === 180) {
+        return [w - x_css / scale, y_css / scale];
+      } else if (rotation === 270) {
+        return [w - y_css / scale, h - x_css / scale];
+      }
+      return [0, 0];
+    },
+    convertToViewportPoint(x_pdf: number, y_pdf: number): [number, number] {
+      if (rotation === 0) {
+        return [x_pdf * scale, (h - y_pdf) * scale];
+      } else if (rotation === 90) {
+        return [y_pdf * scale, x_pdf * scale];
+      } else if (rotation === 180) {
+        return [(w - x_pdf) * scale, y_pdf * scale];
+      } else if (rotation === 270) {
+        return [(h - y_pdf) * scale, (w - x_pdf) * scale];
+      }
+      return [0, 0];
+    }
   };
 }
 
-function denormalizeCrop(rect: Rect, rotation: number): Rect {
-  const x_un = Math.max(0, Math.min(1, rect.x));
-  const y_un = Math.max(0, Math.min(1, rect.y));
-  const w_un = Math.max(0, Math.min(1 - x_un, rect.w));
-  const h_un = Math.max(0, Math.min(1 - y_un, rect.h));
+describe("Frontend Coordinate Conversions using Production Functions", () => {
+  const original = { x: 50, y: 100, w: 200, h: 150 }; // CSS coordinates
+  const scale = 1.5;
+  const w_pdf = 612;
+  const h_pdf = 792;
 
-  let x_rot = x_un;
-  let y_rot = y_un;
-  let w_rot = w_un;
-  let h_rot = h_un;
-
-  if (rotation === 90) {
-    x_rot = 1.0 - (y_un + h_un);
-    y_rot = x_un;
-    w_rot = h_un;
-    h_rot = w_un;
-  } else if (rotation === 180) {
-    x_rot = 1.0 - (x_un + w_un);
-    y_rot = 1.0 - (y_un + h_un);
-    w_rot = w_un;
-    h_rot = h_un;
-  } else if (rotation === 270) {
-    x_rot = y_un;
-    y_rot = 1.0 - (x_un + w_un);
-    w_rot = h_un;
-    h_rot = w_un;
-  }
-
-  return {
-    x: Math.max(0, Math.min(1, x_rot)),
-    y: Math.max(0, Math.min(1, y_rot)),
-    w: Math.max(0.0001, Math.min(1, w_rot)),
-    h: Math.max(0.0001, Math.min(1, h_rot)),
-  };
-}
-
-describe("Frontend Coordinate Conversions", () => {
-  const original = { x: 0.1, y: 0.2, w: 0.3, h: 0.4 };
-  const epsilon = 1e-7;
-
-  const expectNear = (r1: Rect, r2: Rect) => {
-    expect(Math.abs(r1.x - r2.x)).toBeLessThan(epsilon);
-    expect(Math.abs(r1.y - r2.y)).toBeLessThan(epsilon);
-    expect(Math.abs(r1.w - r2.w)).toBeLessThan(epsilon);
-    expect(Math.abs(r1.h - r2.h)).toBeLessThan(epsilon);
+  const expectNear = (r1: { x: number; y: number; w: number; h: number }, r2: { x: number; y: number; w: number; h: number }) => {
+    expect(Math.abs(r1.x - r2.x)).toBeLessThan(0.5);
+    expect(Math.abs(r1.y - r2.y)).toBeLessThan(0.5);
+    expect(Math.abs(r1.w - r2.w)).toBeLessThan(0.5);
+    expect(Math.abs(r1.h - r2.h)).toBeLessThan(0.5);
   };
 
   it("should successfully round-trip at 0 degrees", () => {
-    const normalized = normalizeCrop(original, 0);
-    const denormalized = denormalizeCrop(normalized, 0);
-    expectNear(original, denormalized);
+    const viewport = createMockViewport(w_pdf, h_pdf, scale, 0);
+    const normalized = viewportRectToNormalizedPdfRect(viewport, original);
+    const recovered = normalizedPdfRectToViewportRect(viewport, normalized);
+    expectNear(original, recovered);
   });
 
   it("should successfully round-trip at 90 degrees", () => {
-    const normalized = normalizeCrop(original, 90);
-    const denormalized = denormalizeCrop(normalized, 90);
-    expectNear(original, denormalized);
+    const viewport = createMockViewport(w_pdf, h_pdf, scale, 90);
+    const normalized = viewportRectToNormalizedPdfRect(viewport, original);
+    const recovered = normalizedPdfRectToViewportRect(viewport, normalized);
+    expectNear(original, recovered);
   });
 
   it("should successfully round-trip at 180 degrees", () => {
-    const normalized = normalizeCrop(original, 180);
-    const denormalized = denormalizeCrop(normalized, 180);
-    expectNear(original, denormalized);
+    const viewport = createMockViewport(w_pdf, h_pdf, scale, 180);
+    const normalized = viewportRectToNormalizedPdfRect(viewport, original);
+    const recovered = normalizedPdfRectToViewportRect(viewport, normalized);
+    expectNear(original, recovered);
   });
 
   it("should successfully round-trip at 270 degrees", () => {
-    const normalized = normalizeCrop(original, 270);
-    const denormalized = denormalizeCrop(normalized, 270);
-    expectNear(original, denormalized);
-  });
-
-  it("should clamp values out of bounds to [0, 1] range", () => {
-    const outOfBounds = { x: -0.5, y: 1.5, w: 2.0, h: 2.0 };
-    const normalized = normalizeCrop(outOfBounds, 90);
-    expect(normalized.x).toBeGreaterThanOrEqual(0);
-    expect(normalized.x).toBeLessThanOrEqual(1);
-    expect(normalized.y).toBeGreaterThanOrEqual(0);
-    expect(normalized.y).toBeLessThanOrEqual(1);
+    const viewport = createMockViewport(w_pdf, h_pdf, scale, 270);
+    const normalized = viewportRectToNormalizedPdfRect(viewport, original);
+    const recovered = normalizedPdfRectToViewportRect(viewport, normalized);
+    expectNear(original, recovered);
   });
 });

@@ -4,6 +4,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as pdfjs from "pdfjs-dist";
 import "./App.css";
+import { viewportRectToNormalizedPdfRect, normalizedPdfRectToViewportRect } from "./features/pdf-reader/coordinates";
 
 // Configure PDF.js worker
 import pdfjsWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
@@ -39,6 +40,7 @@ interface QuestionCard {
   status: string;
   created_at: string;
   relative_path: string;
+  absolute_path?: string;
 }
 
 interface Rect {
@@ -50,55 +52,56 @@ interface Rect {
 
 
 async function renderCrop(page: pdfjs.PDFPageProxy, normCoords: Rect, requestedScale: number = 2.0) {
+  const unrotatedViewport = page.getViewport({ scale: requestedScale, rotation: 0 });
+  const cropViewportRect = normalizedPdfRectToViewportRect(unrotatedViewport, normCoords);
+  
+  let targetW = cropViewportRect.w;
+  let targetH = cropViewportRect.h;
+
+  const MAX_WIDTH = 4096;
+  const MAX_HEIGHT = 4096;
+  const MAX_PIXELS = 8388608;
+
+  const sideFactor = Math.min(1, MAX_WIDTH / targetW, MAX_HEIGHT / targetH);
+  const pixelFactor = Math.min(1, Math.sqrt(MAX_PIXELS / (targetW * targetH)));
+  const factor = Math.min(sideFactor, pixelFactor);
+  const finalScale = requestedScale * factor;
+
+  const scaledViewport = page.getViewport({ scale: finalScale, rotation: 0 });
+  const scaledCropRect = normalizedPdfRectToViewportRect(scaledViewport, normCoords);
+
+  let finalW = Math.max(1, Math.round(scaledCropRect.w));
+  let finalH = Math.max(1, Math.round(scaledCropRect.h));
+
+  // Assertions
+  if (finalW > MAX_WIDTH || finalH > MAX_HEIGHT || (finalW * finalH) > MAX_PIXELS || finalW < 1 || finalH < 1) {
+    throw new Error("高清裁剪 Canvas 尺寸超出安全像素限制范围");
+  }
+
+  const tempCanvas = document.createElement("canvas");
+  tempCanvas.width = finalW;
+  tempCanvas.height = finalH;
+  const tempContext = tempCanvas.getContext("2d");
+  if (!tempContext) throw new Error("无法获取2D画布上下文");
+
   const [vx1, vy1, vx2, vy2] = page.view;
   const w_pdf = vx2 - vx1;
   const h_pdf = vy2 - vy1;
-
   const x1_pdf = normCoords.x * w_pdf + vx1;
   const y1_pdf = vy2 - normCoords.y * h_pdf;
   const x2_pdf = (normCoords.x + normCoords.w) * w_pdf + vx1;
   const y2_pdf = vy2 - (normCoords.y + normCoords.h) * h_pdf;
 
-  const unrotatedViewport = page.getViewport({ scale: requestedScale, rotation: 0 });
-  const [x1_viewport, y1_viewport] = unrotatedViewport.convertToViewportPoint(x1_pdf, y1_pdf);
-  const [x2_viewport, y2_viewport] = unrotatedViewport.convertToViewportPoint(x2_pdf, y2_pdf);
-
-  let targetW = Math.abs(x2_viewport - x1_viewport);
-  let targetH = Math.abs(y2_viewport - y1_viewport);
-
-  let scale = requestedScale;
-  const MAX_SIDE = 4096;
-  const MAX_PIXELS = 8388608;
-  if (targetW > MAX_SIDE || targetH > MAX_SIDE || (targetW * targetH) > MAX_PIXELS) {
-    const factor = Math.min(MAX_SIDE / targetW, MAX_SIDE / targetH);
-    scale = scale * factor;
-    const scaledViewport = page.getViewport({ scale, rotation: 0 });
-    const [x1_v, y1_v] = scaledViewport.convertToViewportPoint(x1_pdf, y1_pdf);
-    const [x2_v, y2_v] = scaledViewport.convertToViewportPoint(x2_pdf, y2_pdf);
-    targetW = Math.abs(x2_v - x1_v);
-    targetH = Math.abs(y2_v - y1_v);
-  }
-
-  targetW = Math.max(1, Math.round(targetW));
-  targetH = Math.max(1, Math.round(targetH));
-
-  const tempCanvas = document.createElement("canvas");
-  tempCanvas.width = targetW;
-  tempCanvas.height = targetH;
-  const tempContext = tempCanvas.getContext("2d");
-  if (!tempContext) throw new Error("无法获取2D画布上下文");
-
-  const scaledViewport = page.getViewport({ scale, rotation: 0 });
   const [x1_v, y1_v] = scaledViewport.convertToViewportPoint(x1_pdf, y1_pdf);
   const [x2_v, y2_v] = scaledViewport.convertToViewportPoint(x2_pdf, y2_pdf);
   const min_x_v = Math.min(x1_v, x2_v);
   const min_y_v = Math.min(y1_v, y2_v);
 
   const transformMatrix = [
-    scale,
+    finalScale,
     0,
     0,
-    scale,
+    finalScale,
     -min_x_v,
     -min_y_v
   ];
@@ -110,8 +113,9 @@ async function renderCrop(page: pdfjs.PDFPageProxy, normCoords: Rect, requestedS
     canvas: tempCanvas,
   }).promise;
 
-  return { tempCanvas, targetW, targetH };
+  return { tempCanvas, targetW: finalW, targetH: finalH };
 }
+
 
 export default function App() {
   const [vaultPath, setVaultPath] = useState<string>("");
@@ -168,18 +172,25 @@ export default function App() {
       const checkPath4 = resolvedPath + "/vault.json";
       const checkPath5 = resolvedPath + "/backups/bk.zip";
 
-      const r1 = await invoke<boolean>("verify_path_scope", { path: checkPath1 });
-      const r2 = await invoke<boolean>("verify_path_scope", { path: checkPath2 });
-      const r3 = await invoke<boolean>("verify_path_scope", { path: checkPath3 });
-      const r4 = await invoke<boolean>("verify_path_scope", { path: checkPath4 });
-      const r5 = await invoke<boolean>("verify_path_scope", { path: checkPath5 });
+      const r1 = await invoke<any>("verify_path_scope", { path: checkPath1 });
+      const r2 = await invoke<any>("verify_path_scope", { path: checkPath2 });
+      const r3 = await invoke<any>("verify_path_scope", { path: checkPath3 });
+      const r4 = await invoke<any>("verify_path_scope", { path: checkPath4 });
+      const r5 = await invoke<any>("verify_path_scope", { path: checkPath5 });
 
       console.log("=== SECURITY SCOPE VERIFICATION ===");
-      console.log(`Allowed (PDF): ${checkPath1} -> ${r1}`);
-      console.log(`Allowed (Question): ${checkPath2} -> ${r2}`);
-      console.log(`Blocked (DB): ${checkPath3} -> ${!r3}`);
-      console.log(`Blocked (vault.json): ${checkPath4} -> ${!r4}`);
-      console.log(`Blocked (backups): ${checkPath5} -> ${!r5}`);
+      console.log(`Allowed (PDF): ${checkPath1} -> fs:${r1.fs_scope_allowed}, asset:${r1.asset_scope_allowed}, policy:${r1.policy_allowed}`);
+      console.log(`Allowed (Question): ${checkPath2} -> fs:${r2.fs_scope_allowed}, asset:${r2.asset_scope_allowed}, policy:${r2.policy_allowed}`);
+      console.log(`Blocked (DB): ${checkPath3} -> fs:${!r3.fs_scope_allowed}, asset:${!r3.asset_scope_allowed}, policy:${!r3.policy_allowed}`);
+      console.log(`Blocked (vault.json): ${checkPath4} -> fs:${!r4.fs_scope_allowed}, asset:${!r4.asset_scope_allowed}, policy:${!r4.policy_allowed}`);
+      console.log(`Blocked (backups): ${checkPath5} -> fs:${!r5.fs_scope_allowed}, asset:${!r5.asset_scope_allowed}, policy:${!r5.policy_allowed}`);
+
+      // Fetch documents list on startup
+      const docsList = await invoke<Document[]>("get_documents");
+      setDocuments(docsList);
+      if (docsList.length > 0) {
+        setSelectedDoc(docsList[0]);
+      }
     } catch (e: any) {
       console.error(e);
       setInitError(e.userFriendlyMessage || JSON.stringify(e));
@@ -251,6 +262,15 @@ export default function App() {
     }
   };
 
+  const handleSelectDoc = async (doc: Document) => {
+    setSelectedDoc(doc);
+    try {
+      await invoke("open_document", { documentId: doc.id });
+    } catch (e) {
+      console.error("Failed to update last opened timestamp:", e);
+    }
+  };
+
   // Safe import trigger using dialog plugin
   const handleSelectAndImportFile = async () => {
     try {
@@ -318,6 +338,18 @@ export default function App() {
         console.error(e);
         const msg = e.userFriendlyMessage || JSON.stringify(e);
         setImportStatusText(`加载PDF失败: ${msg}`);
+        try {
+          await invoke("mark_document_failed", { documentId: selectedDoc.id });
+          const docsList = await invoke<Document[]>("get_documents");
+          setDocuments(docsList);
+          if (docsList.length > 0) {
+            setSelectedDoc(docsList[0]);
+          } else {
+            setSelectedDoc(null);
+          }
+        } catch (err) {
+          console.error("Failed to mark document as failed:", err);
+        }
       }
     };
 
@@ -399,7 +431,6 @@ export default function App() {
 
     setCropBox({ x, y, w, h });
   };
-
   const handleMouseUp = () => {
     setIsDragging(false);
   };
@@ -426,47 +457,25 @@ export default function App() {
       // 1. Get current rendered viewport
       const currentViewport = page.getViewport({ scale: zoomScale, rotation: pageRotation });
 
-      // 2. Convert CSS coordinates of selection box to PDF coordinates
-      const [x1_pdf, y1_pdf] = currentViewport.convertToPdfPoint(cropBox.x, cropBox.y);
-      const [x2_pdf, y2_pdf] = currentViewport.convertToPdfPoint(cropBox.x + cropBox.w, cropBox.y + cropBox.h);
+      // 2. Convert CSS coordinates of selection box to normalized PDF coordinates using extracted module
+      const normCoords = viewportRectToNormalizedPdfRect(currentViewport, cropBox);
 
-      // 3. Normalize against page viewBox
-      const [vx1, vy1, vx2, vy2] = page.view;
-      const w_pdf = vx2 - vx1;
-      const h_pdf = vy2 - vy1;
-
-      const x1_norm = (x1_pdf - vx1) / w_pdf;
-      const y1_norm = (vy2 - y1_pdf) / h_pdf;
-      const x2_norm = (x2_pdf - vx1) / w_pdf;
-      const y2_norm = (vy2 - y2_pdf) / h_pdf;
-
-      const normCoords = {
-        x: Math.max(0, Math.min(1, Math.min(x1_norm, x2_norm))),
-        y: Math.max(0, Math.min(1, Math.min(y1_norm, y2_norm))),
-        w: Math.max(0.0001, Math.min(1 - Math.max(0, Math.min(1, Math.min(x1_norm, x2_norm))), Math.abs(x2_norm - x1_norm))),
-        h: Math.max(0.0001, Math.min(1 - Math.max(0, Math.min(1, Math.min(y1_norm, y2_norm))), Math.abs(y2_norm - y1_norm))),
-      };
-
-      // 4. Render crop using our renderCrop function at scale = 2.0
+      // 3. Render crop using our renderCrop function at scale = 2.0
       const { tempCanvas, targetW, targetH } = await renderCrop(page, normCoords, 2.0);
 
-      // 5. Convert temporary canvas output to binary bytes array
+      // 4. Convert temporary canvas output to binary bytes array using canvas.toBlob
       let format = "image/webp";
-      let dataUrl = tempCanvas.toDataURL(format);
-      if (!dataUrl || dataUrl.startsWith("data:image/png")) {
+      let blob = await new Promise<Blob | null>((resolve) => tempCanvas.toBlob(resolve, format, 0.9));
+      if (!blob) {
         format = "image/png";
-        dataUrl = tempCanvas.toDataURL(format);
+        blob = await new Promise<Blob | null>((resolve) => tempCanvas.toBlob(resolve, format));
       }
+      if (!blob) throw new Error("画布导出图片二进制失败");
 
-      // Convert DataURL (Base64) to binary byte array for direct Tauri IPC
-      const base64Data = dataUrl.split(",")[1];
-      const binaryStr = atob(base64Data);
-      const bytes = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) {
-        bytes[i] = binaryStr.charCodeAt(i);
-      }
+      const arrayBuffer = await blob.arrayBuffer();
+      const bytes = new Uint8Array(arrayBuffer);
 
-      // 6. Invoke save card
+      // 5. Invoke save card
       const questionTitle = newQuestionTitle.trim() !== "" ? newQuestionTitle.trim() : `错题截图 (页码 ${currentPageNum})`;
       await invoke("save_question_card", {
         documentId: selectedDoc.id,
@@ -478,11 +487,12 @@ export default function App() {
         pageRotation: pageRotation,
         title: questionTitle,
         imageBytes: Array.from(bytes),
+        mimeType: format,
         width: Math.round(targetW),
         height: Math.round(targetH),
       });
 
-      // 7. Reset crop selection and reload questions list
+      // 6. Reset crop selection and reload questions list
       cancelCrop();
       const questions = await invoke<QuestionCard[]>("get_question_cards", { documentId: selectedDoc.id });
       setDocQuestions(questions);
@@ -521,31 +531,14 @@ export default function App() {
   const renderHighlightOverlay = () => {
     if (!highlightBox || !renderedViewport || !containerRef.current) return null;
 
-    const [vx1, vy1, vx2, vy2] = renderedViewport.viewBox;
-    const w_pdf = vx2 - vx1;
-    const h_pdf = vy2 - vy1;
-
-    // 1. Recover PDF coordinates from normalized coordinates
-    const x1_pdf = highlightBox.x * w_pdf + vx1;
-    const y1_pdf = vy2 - highlightBox.y * h_pdf;
-    const x2_pdf = (highlightBox.x + highlightBox.w) * w_pdf + vx1;
-    const y2_pdf = vy2 - (highlightBox.y + highlightBox.h) * h_pdf;
-
-    // 2. Convert PDF coordinates to viewport coordinates (CSS pixels)
-    const [x1_css, y1_css] = renderedViewport.convertToViewportPoint(x1_pdf, y1_pdf);
-    const [x2_css, y2_css] = renderedViewport.convertToViewportPoint(x2_pdf, y2_pdf);
-
-    const left = Math.min(x1_css, x2_css);
-    const top = Math.min(y1_css, y2_css);
-    const width = Math.abs(x2_css - x1_css);
-    const height = Math.abs(y2_css - y1_css);
+    const viewportRect = normalizedPdfRectToViewportRect(renderedViewport, highlightBox);
 
     // Map style directly using absolute CSS pixels
     const style: React.CSSProperties = {
-      left: `${left}px`,
-      top: `${top}px`,
-      width: `${width}px`,
-      height: `${height}px`,
+      left: `${viewportRect.x}px`,
+      top: `${viewportRect.y}px`,
+      width: `${viewportRect.w}px`,
+      height: `${viewportRect.h}px`,
     };
 
     return (
@@ -615,9 +608,16 @@ export default function App() {
                     <div
                       key={doc.id}
                       className={`doc-item ${selectedDoc?.id === doc.id ? "active" : ""}`}
-                      onClick={() => setSelectedDoc(doc)}
+                      onClick={() => handleSelectDoc(doc)}
                     >
-                      <div className="doc-title">{doc.title}</div>
+                      <div className="doc-title">
+                        {doc.title}
+                        {doc.import_status === "missing" && (
+                          <span className="missing-badge" style={{ color: "#ff4d4f", fontSize: "0.8em", marginLeft: "8px", fontWeight: "bold" }}>
+                            (文件缺失)
+                          </span>
+                        )}
+                      </div>
                       <div className="doc-meta">大小: {(doc.file_size / 1024 / 1024).toFixed(2)} MB</div>
                     </div>
                   ))
@@ -631,16 +631,29 @@ export default function App() {
                 {docQuestions.length === 0 ? (
                   <p className="empty-text">当前文档无截图，可在右侧阅读器内框选截图保存</p>
                 ) : (
-                  docQuestions.map((q) => (
-                    <div
-                      key={q.id}
-                      className={`question-item ${selectedQuestion?.id === q.id ? "active" : ""}`}
-                      onClick={() => handleSelectQuestion(q)}
-                    >
-                      <div className="question-title">{q.title}</div>
-                      <div className="question-meta">页码: {q.page_number} | 旋转: {q.page_rotation}°</div>
-                    </div>
-                  ))
+                  docQuestions.map((q) => {
+                    const imageUrl = q.absolute_path ? convertFileSrc(q.absolute_path) : "";
+                    return (
+                      <div
+                        key={q.id}
+                        className={`question-item ${selectedQuestion?.id === q.id ? "active" : ""}`}
+                        onClick={() => handleSelectQuestion(q)}
+                      >
+                        <div className="question-title">{q.title}</div>
+                        <div className="question-meta">页码: {q.page_number} | 旋转: {q.page_rotation}°</div>
+                        {imageUrl && (
+                          <div className="question-thumbnail-container" style={{ marginTop: "8px" }}>
+                            <img
+                              src={imageUrl}
+                              alt={q.title}
+                              className="question-thumbnail"
+                              style={{ maxWidth: "100%", maxHeight: "100px", objectFit: "contain", borderRadius: "4px", border: "1px solid #444", display: "block" }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
               </div>
             </div>
