@@ -12,6 +12,7 @@ pub enum AppError {
     BackupError(String),
     MigrationError(String),
     PermissionError(String),
+    SecurityError(String),
     UnknownError(String),
 }
 
@@ -27,6 +28,7 @@ impl fmt::Display for AppError {
             AppError::BackupError(msg) => write!(f, "备份恢复错误: {}", msg),
             AppError::MigrationError(msg) => write!(f, "数据库迁移错误: {}", msg),
             AppError::PermissionError(msg) => write!(f, "权限不足: {}", msg),
+            AppError::SecurityError(msg) => write!(f, "安全策略拦截: {}", msg),
             AppError::UnknownError(msg) => write!(f, "未知错误: {}", msg),
         }
     }
@@ -58,6 +60,7 @@ impl Serialize for AppError {
             AppError::BackupError(m) => ("BackupError", m.clone()),
             AppError::MigrationError(m) => ("MigrationError", m.clone()),
             AppError::PermissionError(m) => ("PermissionError", m.clone()),
+            AppError::SecurityError(m) => ("SecurityError", m.clone()),
             AppError::UnknownError(m) => ("UnknownError", m.clone()),
         };
 

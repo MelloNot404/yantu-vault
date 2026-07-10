@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import * as pdfjs from "pdfjs-dist";
 import "./App.css";
 import { viewportRectToNormalizedPdfRect, normalizedPdfRectToViewportRect } from "./features/pdf-reader/coordinates";
+import { renderCrop } from "./features/pdf-reader/renderCrop";
 
 // Configure PDF.js worker
 import pdfjsWorkerUrl from "pdfjs-dist/build/pdf.worker.mjs?url";
@@ -51,70 +52,6 @@ interface Rect {
 }
 
 
-async function renderCrop(page: pdfjs.PDFPageProxy, normCoords: Rect, requestedScale: number = 2.0) {
-  const unrotatedViewport = page.getViewport({ scale: requestedScale, rotation: 0 });
-  const cropViewportRect = normalizedPdfRectToViewportRect(unrotatedViewport, normCoords);
-  
-  let targetW = cropViewportRect.w;
-  let targetH = cropViewportRect.h;
-
-  const MAX_WIDTH = 4096;
-  const MAX_HEIGHT = 4096;
-  const MAX_PIXELS = 8388608;
-
-  const sideFactor = Math.min(1, MAX_WIDTH / targetW, MAX_HEIGHT / targetH);
-  const pixelFactor = Math.min(1, Math.sqrt(MAX_PIXELS / (targetW * targetH)));
-  const factor = Math.min(sideFactor, pixelFactor);
-  const finalScale = requestedScale * factor;
-
-  const scaledViewport = page.getViewport({ scale: finalScale, rotation: 0 });
-  const scaledCropRect = normalizedPdfRectToViewportRect(scaledViewport, normCoords);
-
-  let finalW = Math.max(1, Math.round(scaledCropRect.w));
-  let finalH = Math.max(1, Math.round(scaledCropRect.h));
-
-  // Assertions
-  if (finalW > MAX_WIDTH || finalH > MAX_HEIGHT || (finalW * finalH) > MAX_PIXELS || finalW < 1 || finalH < 1) {
-    throw new Error("高清裁剪 Canvas 尺寸超出安全像素限制范围");
-  }
-
-  const tempCanvas = document.createElement("canvas");
-  tempCanvas.width = finalW;
-  tempCanvas.height = finalH;
-  const tempContext = tempCanvas.getContext("2d");
-  if (!tempContext) throw new Error("无法获取2D画布上下文");
-
-  const [vx1, vy1, vx2, vy2] = page.view;
-  const w_pdf = vx2 - vx1;
-  const h_pdf = vy2 - vy1;
-  const x1_pdf = normCoords.x * w_pdf + vx1;
-  const y1_pdf = vy2 - normCoords.y * h_pdf;
-  const x2_pdf = (normCoords.x + normCoords.w) * w_pdf + vx1;
-  const y2_pdf = vy2 - (normCoords.y + normCoords.h) * h_pdf;
-
-  const [x1_v, y1_v] = scaledViewport.convertToViewportPoint(x1_pdf, y1_pdf);
-  const [x2_v, y2_v] = scaledViewport.convertToViewportPoint(x2_pdf, y2_pdf);
-  const min_x_v = Math.min(x1_v, x2_v);
-  const min_y_v = Math.min(y1_v, y2_v);
-
-  const transformMatrix = [
-    finalScale,
-    0,
-    0,
-    finalScale,
-    -min_x_v,
-    -min_y_v
-  ];
-
-  await page.render({
-    canvasContext: tempContext,
-    viewport: page.getViewport({ scale: 1.0, rotation: 0 }),
-    transform: transformMatrix,
-    canvas: tempCanvas,
-  }).promise;
-
-  return { tempCanvas, targetW: finalW, targetH: finalH };
-}
 
 
 export default function App() {
@@ -460,8 +397,8 @@ export default function App() {
       // 2. Convert CSS coordinates of selection box to normalized PDF coordinates using extracted module
       const normCoords = viewportRectToNormalizedPdfRect(currentViewport, cropBox);
 
-      // 3. Render crop using our renderCrop function at scale = 2.0
-      const { tempCanvas, targetW, targetH } = await renderCrop(page, normCoords, 2.0);
+      // 3. Render crop using our renderCrop function at scale = 2.0 with current user rotation
+      const { tempCanvas, targetW, targetH } = await renderCrop(page, normCoords, pageRotation, 2.0);
 
       // 4. Convert temporary canvas output to binary bytes array using canvas.toBlob
       let format = "image/webp";

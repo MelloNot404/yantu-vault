@@ -1,136 +1,133 @@
 import os
+import hashlib
 
-MINIMAL_PDF_BYTES = b"""%PDF-1.4
-1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
-2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
-3 0 obj <</Type /Page /Parent 2 0 R /Resources <<>> /MediaBox [0 0 612 792] /Contents 4 0 R>> endobj
-4 0 obj <</Length 21>> stream
-BT /F1 12 Tf ET
-endstream
-endobj
-xref
-0 5
-0000000000 65535 f
-0000000009 00000 n
-0000000056 00000 n
-0000000111 00000 n
-0000000212 00000 n
-trailer <</Size 5 /Root 1 0 R>>
-startxref
-282
-%%EOF
-"""
+# Monkeypatch hashlib.md5 to resolve reportlab compatibility issue on this environment
+orig_md5 = hashlib.md5
+def patched_md5(*args, **kwargs):
+    kwargs.pop("usedforsecurity", None)
+    return orig_md5(*args, **kwargs)
+hashlib.md5 = patched_md5
 
-# Rotated page PDF
-ROTATED_PDF_BYTES = b"""%PDF-1.4
-1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
-2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
-3 0 obj <</Type /Page /Parent 2 0 R /Resources <<>> /MediaBox [0 0 612 792] /Rotate 90 /Contents 4 0 R>> endobj
-4 0 obj <</Length 21>> stream
-BT /F1 12 Tf ET
-endstream
-endobj
-xref
-0 5
-0000000000 65535 f
-0000000009 00000 n
-0000000056 00000 n
-0000000111 00000 n
-0000000222 00000 n
-trailer <</Size 5 /Root 1 0 R>>
-startxref
-292
-%%EOF
-"""
-
-# Non-zero origin PDF MediaBox
-NONZERO_PDF_BYTES = b"""%PDF-1.4
-1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
-2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
-3 0 obj <</Type /Page /Parent 2 0 R /Resources <<>> /MediaBox [100 100 712 892] /Contents 4 0 R>> endobj
-4 0 obj <</Length 21>> stream
-BT /F1 12 Tf ET
-endstream
-endobj
-xref
-0 5
-0000000000 65535 f
-0000000009 00000 n
-0000000056 00000 n
-0000000111 00000 n
-0000000222 00000 n
-trailer <</Size 5 /Root 1 0 R>>
-startxref
-292
-%%EOF
-"""
-
-# Password protected minimal PDF
-ENCRYPTED_PDF_BYTES = b"""%PDF-1.4
-1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj
-2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj
-3 0 obj <</Type /Page /Parent 2 0 R /Resources <<>> /MediaBox [0 0 612 792] /Contents 4 0 R>> endobj
-4 0 obj <</Length 21>> stream
-BT /F1 12 Tf ET
-endstream
-endobj
-5 0 obj << /Filter /Standard /V 1 /R 2 /O (12345678901234567890123456789012) /U (12345678901234567890123456789012) /P -4 >> endobj
-xref
-0 6
-0000000000 65535 f
-0000000009 00000 n
-0000000056 00000 n
-0000000111 00000 n
-0000000212 00000 n
-0000000282 00000 n
-trailer <</Size 6 /Root 1 0 R /Encrypt 5 0 R>>
-startxref
-420
-%%EOF
-"""
+from reportlab.pdfgen import canvas
+from reportlab.lib.colors import red, green, blue, yellow, black, white
+from PIL import Image
+import pikepdf
 
 def generate():
     os.makedirs("test-fixtures", exist_ok=True)
-    
+
+    # Helper to generate a standard canvas page
+    def draw_standard_content(c, title):
+        c.setFont("Helvetica-Bold", 24)
+        c.drawString(100, 700, title)
+        c.setFont("Helvetica", 12)
+        c.drawString(100, 650, "This is a programmatically generated test page.")
+        c.drawString(100, 630, "It contains some basic text elements to satisfy parsing.")
+
     # 1. Standard PDF
-    with open("test-fixtures/standard.pdf", "wb") as f:
-        f.write(MINIMAL_PDF_BYTES)
-        
+    c = canvas.Canvas("test-fixtures/standard.pdf", pagesize=(612, 792))
+    draw_standard_content(c, "Standard Test Document")
+    c.showPage()
+    c.save()
+
     # 2. Chinese filename PDF
-    with open("test-fixtures/中文名称资料.pdf", "wb") as f:
-        f.write(MINIMAL_PDF_BYTES)
-        
+    c = canvas.Canvas("test-fixtures/中文名称资料.pdf", pagesize=(612, 792))
+    draw_standard_content(c, "Chinese Path Test Document")
+    c.showPage()
+    c.save()
+
     # 3. Path with spaces PDF
-    with open("test-fixtures/path with spaces.pdf", "wb") as f:
-        f.write(MINIMAL_PDF_BYTES)
-        
+    c = canvas.Canvas("test-fixtures/path with spaces.pdf", pagesize=(612, 792))
+    draw_standard_content(c, "Path Spaces Test Document")
+    c.showPage()
+    c.save()
+
     # 4. Chinese directory
     os.makedirs("test-fixtures/中文目录", exist_ok=True)
-    with open("test-fixtures/中文目录/doc.pdf", "wb") as f:
-        f.write(MINIMAL_PDF_BYTES)
-        
-    # 5. Invalid / Truncated PDF
+    c = canvas.Canvas("test-fixtures/中文目录/doc.pdf", pagesize=(612, 792))
+    draw_standard_content(c, "Nested Chinese Folder Document")
+    c.showPage()
+    c.save()
+
+    # 5. Rotated 90 PDF
+    c = canvas.Canvas("test-fixtures/rotated_90.pdf", pagesize=(612, 792))
+    c.setPageRotation(90)
+    draw_standard_content(c, "Rotated 90 Deg Document")
+    c.showPage()
+    c.save()
+
+    # 6. Non-zero MediaBox/CropBox PDF
+    c = canvas.Canvas("test-fixtures/non_zero_origin.pdf", pagesize=(612, 792))
+    c.setCropBox((100, 100, 712, 892))
+    c.setFont("Helvetica-Bold", 24)
+    c.drawString(150, 700, "Non-Zero Origin Document")
+    c.setFont("Helvetica", 12)
+    c.drawString(150, 650, "Visible origin has been shifted to (100, 100).")
+    c.showPage()
+    c.save()
+
+    # 7. Four colors crop verification PDF (2x2 Grid)
+    # Total size 600 x 800
+    c = canvas.Canvas("test-fixtures/crop_test.pdf", pagesize=(600, 800))
+    # Top-Left: Red
+    c.setFillColor(red)
+    c.rect(0, 400, 300, 400, fill=True, stroke=False)
+    c.setFillColor(white)
+    c.setFont("Helvetica-Bold", 20)
+    c.drawString(80, 600, "RED_REGION")
+
+    # Top-Right: Green
+    c.setFillColor(green)
+    c.rect(300, 400, 300, 400, fill=True, stroke=False)
+    c.setFillColor(white)
+    c.drawString(380, 600, "GREEN_REGION")
+
+    # Bottom-Left: Blue
+    c.setFillColor(blue)
+    c.rect(0, 0, 300, 400, fill=True, stroke=False)
+    c.setFillColor(white)
+    c.drawString(80, 200, "BLUE_REGION")
+
+    # Bottom-Right: Yellow
+    c.setFillColor(yellow)
+    c.rect(300, 0, 300, 400, fill=True, stroke=False)
+    c.setFillColor(black)
+    c.drawString(380, 200, "YELLOW_REGION")
+
+    c.showPage()
+    c.save()
+
+    # 8. Scanned PDF (renders image using Pillow)
+    img_path = "test-fixtures/temp_pillow_scan.png"
+    img = Image.new("RGB", (400, 400), color="blue")
+    img.save(img_path)
+
+    c = canvas.Canvas("test-fixtures/scanned_image.pdf", pagesize=(612, 792))
+    c.drawString(100, 750, "Scanned Image Document Mock")
+    c.drawImage(img_path, 106, 196, width=400, height=400)
+    c.showPage()
+    c.save()
+    if os.path.exists(img_path):
+        os.remove(img_path)
+
+    # 9. Ultra-large page PDF (10000x10000 points)
+    c = canvas.Canvas("test-fixtures/large_page_size.pdf", pagesize=(10000, 10000))
+    c.setFont("Helvetica-Bold", 200)
+    c.drawString(1000, 8000, "Ultra Large Page Document (10000x10000)")
+    c.showPage()
+    c.save()
+
+    # 10. Invalid PDF
     with open("test-fixtures/invalid.pdf", "wb") as f:
-        f.write(b"NOT_A_PDF_FILE_HEADER_TRUNCATED")
+        f.write(b"NOT_A_PDF_FILE_HEADER_TRUNCATED_AND_BAD_FORMAT")
 
-    # 6. Rotated 90 PDF
-    with open("test-fixtures/rotated_90.pdf", "wb") as f:
-        f.write(ROTATED_PDF_BYTES)
+    # 11. Password protected PDF (using pikepdf)
+    with pikepdf.open("test-fixtures/standard.pdf") as pdf:
+        pdf.save(
+            "test-fixtures/password_protected.pdf",
+            encryption=pikepdf.Encryption(owner="password", user="password")
+        )
 
-    # 7. Non-zero origin PDF
-    with open("test-fixtures/non_zero_origin.pdf", "wb") as f:
-        f.write(NONZERO_PDF_BYTES)
-
-    # 8. Password protected PDF
-    with open("test-fixtures/password_protected.pdf", "wb") as f:
-        f.write(ENCRYPTED_PDF_BYTES)
-
-    # 9. Large PDF (>50MB)
-    with open("test-fixtures/large_50mb.pdf", "wb") as f:
-        f.write(MINIMAL_PDF_BYTES)
-        padding = b"\n% " + b"x" * (52 * 1024 * 1024) + b"\n"
-        f.write(padding)
-        
     print("Test fixtures generated successfully inside 'test-fixtures/' directory.")
 
 if __name__ == "__main__":

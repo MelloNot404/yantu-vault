@@ -1,10 +1,22 @@
 use std::path::Path;
 
-pub struct VaultPathPolicy;
+pub struct VaultPathPolicy {
+    vault_path: String,
+}
 
 impl VaultPathPolicy {
+    pub fn new(vault_path: String) -> Self {
+        Self { vault_path }
+    }
+
+    /// Instance method: validates if the given path is allowed by the vault policy.
+    /// Accepts a Path (typically a canonicalized PathBuf).
+    pub fn is_allowed(&self, target: &Path) -> bool {
+        Self::is_allowed_static(&self.vault_path, &target.to_string_lossy())
+    }
+
     /// Validates if target_path is strictly permitted inside vault_path under security bounds.
-    pub fn is_allowed(vault_path: &str, target_path: &str) -> bool {
+    pub fn is_allowed_static(vault_path: &str, target_path: &str) -> bool {
         let vault = Path::new(vault_path);
         let target = Path::new(target_path);
 
@@ -134,15 +146,15 @@ mod tests {
         let vault_str = vault_dir.canonicalize().unwrap().to_string_lossy().to_string();
 
         // 1. Assert allowed paths
-        assert!(VaultPathPolicy::is_allowed(&vault_str, &pdf_file.canonicalize().unwrap().to_string_lossy()));
-        assert!(VaultPathPolicy::is_allowed(&vault_str, &png_file.canonicalize().unwrap().to_string_lossy()));
-        assert!(VaultPathPolicy::is_allowed(&vault_str, &webp_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(VaultPathPolicy::is_allowed_static(&vault_str, &pdf_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(VaultPathPolicy::is_allowed_static(&vault_str, &png_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(VaultPathPolicy::is_allowed_static(&vault_str, &webp_file.canonicalize().unwrap().to_string_lossy()));
 
         // 2. Assert blocked paths inside Vault
-        assert!(!VaultPathPolicy::is_allowed(&vault_str, &db_file.canonicalize().unwrap().to_string_lossy()));
-        assert!(!VaultPathPolicy::is_allowed(&vault_str, &root_json.canonicalize().unwrap().to_string_lossy()));
-        assert!(!VaultPathPolicy::is_allowed(&vault_str, &root_tmp.canonicalize().unwrap().to_string_lossy()));
-        assert!(!VaultPathPolicy::is_allowed(&vault_str, &staging_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &db_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &root_json.canonicalize().unwrap().to_string_lossy()));
+        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &root_tmp.canonicalize().unwrap().to_string_lossy()));
+        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &staging_file.canonicalize().unwrap().to_string_lossy()));
 
         // 3. Assert path traversal attempt blocking
         let _traversal_path = vault_dir.join("..").join("some_outside_file.txt");
@@ -152,7 +164,7 @@ mod tests {
         let outside_file = outside_dir.join("test.txt");
         fs::write(&outside_file, b"").unwrap();
 
-        assert!(!VaultPathPolicy::is_allowed(&vault_str, &outside_file.canonicalize().unwrap().to_string_lossy()));
+        assert!(!VaultPathPolicy::is_allowed_static(&vault_str, &outside_file.canonicalize().unwrap().to_string_lossy()));
 
         // Clean up
         let _ = fs::remove_dir_all(&vault_dir);

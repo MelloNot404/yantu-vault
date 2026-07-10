@@ -6,6 +6,7 @@ pub mod errors;
 pub mod filesystem;
 pub mod repositories;
 pub mod security;
+pub mod services;
 
 use commands::*;
 use sqlx::SqlitePool;

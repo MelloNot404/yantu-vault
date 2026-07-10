@@ -292,6 +292,51 @@ impl QuestionRepository {
         }
         Ok(cards)
     }
+
+    pub async fn get_cards_by_document_id(
+        pool: &SqlitePool,
+        doc_id: &str,
+    ) -> Result<Vec<QuestionCard>, AppError> {
+        Self::get_questions_by_document(pool, doc_id).await
+    }
+
+    pub async fn get_question_by_id(
+        pool: &SqlitePool,
+        id: &str,
+    ) -> Result<Option<QuestionCard>, AppError> {
+        let row = sqlx::query(
+            "SELECT qc.*, qa.relative_path 
+             FROM question_cards qc
+             LEFT JOIN question_assets qa ON qc.id = qa.question_id AND qa.is_primary = 1 AND qa.deleted_at IS NULL
+             WHERE qc.id = ?",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+
+        if let Some(r) = row {
+            Ok(Some(QuestionCard {
+                id: r.get("id"),
+                document_id: r.get("document_id"),
+                page_number: r.get("page_number"),
+                crop_x: r.get("crop_x"),
+                crop_y: r.get("crop_y"),
+                crop_width: r.get("crop_width"),
+                crop_height: r.get("crop_height"),
+                page_rotation: r.get("page_rotation"),
+                coordinate_version: r.get("coordinate_version"),
+                title: r.get("title"),
+                difficulty: r.get("difficulty"),
+                status: r.get("status"),
+                created_at: r.get("created_at"),
+                updated_at: r.get("updated_at"),
+                relative_path: r.try_get("relative_path").unwrap_or_default(),
+                absolute_path: None,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 pub struct ImportJobRepository;
