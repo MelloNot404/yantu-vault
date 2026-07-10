@@ -72,19 +72,30 @@ D:/YanTuVault/
 
 ## 🚀 启动与测试指南
 
-### 1. 安装项目依赖
+### 1. 环境要求
+*   **操作系统**: Windows 10 或 Windows 11 (x64)
+*   **开发环境**: Node.js v18.0 或更高版本, Rust v1.75 或更高版本
+*   **其他依赖**: WebView2 运行时 (Windows 11 自带，Windows 10 自动下载) 以及 WiX Toolset v3 (打包 MSI 必备，Tauri 会在首次 build 时自动下载并配置)
+
+### 2. 安装项目依赖
 在项目根目录下执行：
 ```powershell
 npm install
 ```
 
-### 2. 启动开发模式 (Development Mode)
+### 3. 运行测试 Fixture 生成脚本
+在进行测试前，可以运行以下脚本生成多种场景的测试 PDF 文件（包含空格路径、中文名、受密码保护、中文目录等）：
+```powershell
+python test-fixtures/generate_fixtures.py
+```
+
+### 4. 启动开发模式 (Development Mode)
 启动前端热更新和 Tauri 窗口进行调试：
 ```powershell
 npm run tauri dev
 ```
 
-### 3. 运行测试集 (Tests)
+### 5. 运行测试集 (Tests)
 
 #### 运行前端测试 (Vitest)
 验证前端坐标转换与边界约束逻辑：
@@ -92,15 +103,21 @@ npm run tauri dev
 npm run test
 ```
 
-#### 运行 Rust 后端单元测试
-验证后端坐标映射、空安全限制等测试点：
+#### 运行 Rust 后端测试
+验证后端坐标映射、SQLite 数据模型持久化、文件事务和安全 Scopes 等测试点：
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-### 4. 构建生产发布包 (Production Build)
+### 6. 构建生产发布包 (Production Build)
 构建并打包 Windows 安装程序 (.msi / .exe)：
 ```powershell
 npm run tauri build
 ```
 编译成功后的安装包将输出至：`src-tauri/target/release/bundle/msi/` 或 `src-tauri/target/release/bundle/nsis/` 中。
+
+---
+
+## ⚠️ 已知限制 (Known Limitations)
+1.  **DPI 显示缩放测试限制**: Windows 系统的显示缩放比例（DPR）在无图形界面的 CI/CD 沙箱自动化测试中无法直接模拟切换，部分 DPI 自适应功能需要在物理 Windows 设备上进行手动缩放验证。
+2.  **安全隔离约束**: WebView 原生的 `asset` 协议已被限制仅能读取 Vault 中的特定文件类型目录（PDF 和 questions/ 等 WebP 图片），任何企图读取 `app.db`、`vault.json` 或者是 Vault 目录之外的敏感数据请求都会被 Tauri 安全协议拦截。
