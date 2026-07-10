@@ -1,66 +1,165 @@
-# YanTu Vault (研途库) - Milestone 0 Closure Report
+# YanTu Vault (研途库) - Milestone 0 Closure Report v3
 
-This report documents the verification, safety audits, and completion status of **Milestone 0: Core Technical Verification** for YanTu Vault.
+This report documents the verification, safety audits, and completion status of **Milestone 0: Core Technical Verification** for YanTu Vault, as completed by Closure v3.
 
 ## Metadata
 
-*   **Working Branch:** `codex/milestone-0-closure`
-*   **Target GitHub Repository:** `https://github.com/MelloNot404/yantu-vault`
-*   **Build Environment:** Windows 10/11 x64, Rust Crate Tauri 2.11, Node Vite 7.3
+- **Working Branch:** `codex/milestone-0-closure-v3`
+- **Base Branch:** `codex/milestone-0-closure-v2`
+- **Base Commit:** `bd4c90f7730b93590994c993b4a904ddc1753a23`
+- **Target GitHub Repository:** `https://github.com/MelloNot404/yantu-vault`
+- **Build Environment:** Windows 10/11 x64, Rust/Tauri 2.11, Node/Vite 7.3
+
+### Takeover Audit (接管时现场状态)
+
+- 上一位 Agent 在 `codex/milestone-0-closure-v3` 分支上已完成大量修改，但存在 **clippy 失败**（`field_reassign_with_default` 错误 × 9 处，在 `fault_injection_tests.rs`）。
+- 未提交修改文件：`services.rs`、`commands.rs`、`security.rs`、`repositories.rs`、`fault_injection_tests.rs`、`security_tests.rs`、`vault_tests.rs`、`coordinate.test.ts`、`coordinates.ts`。
+- 无 stash；无已 stage 内容；无推送。
+
+### What Was Already Done (上一位 Agent 已完成)
+
+- 真实 `PageViewport` 坐标测试（51 条，含 4 种旋转、非零 viewBox、边界场景）
+- `renderCrop.ts` 高清裁剪模块及测试（13 条）
+- `QuestionPersistenceService` / `DocumentImportService` / `VaultConsistencyService`（含故障注入）
+- `fault_injection_tests.rs`（3 组集成测试）
+- `security_tests.rs` + `vault_tests.rs`
+- Path Policy 强化（`VaultPathPolicy`）
+- `test-fixtures/generate_fixtures.py` + `.gitignore` 更新
+- 前期 CI 草稿
+
+### What Was Completed in v3 (本次完成)
+
+- 修复全部 9 处 `clippy::field_reassign_with_default` 错误
+- 补全 CI：增加 `cargo clippy -D warnings`、`npm test -- --run`、`npm run tauri build`、`actions/upload-artifact@v4`；修正 `${{ runner.os }}` key
+- 更新本 Closure Report
 
 ---
 
 ## Verification Summary Table
 
-| 验收项 | 状态 | 测试方式 | 证据或产物 |
+| 验收项 | 状态 | 测试函数 / 命令 | 证据 |
 | :--- | :--- | :--- | :--- |
-| **四种旋转坐标转换** | **PASS** | `src/coordinate.test.ts` & `src-tauri/src/coordinate_tests.rs` | 0°, 90°, 180°, 270° 单元测试往返误差为 0 |
-| **非零 viewBox 偏置** | **PASS** | PDF.js `PageViewport` 逆矩阵 & 边界 Clamping 验证 | 单元测试验证非零原点正确换算为 0～1 归一化值 |
-| **重启持久化恢复** | **PASS** | `src-tauri/tests/vault_tests.rs` | 完整建立、写入、断开并重连 SQLite 与磁盘，重新查询对齐 |
-| **WebP 与 PNG 编解码** | **PASS** | `renderCrop` 截题状态机实现 | Canvas 优先输出 `image/webp` 格式，自动对齐 MIME 与后缀 |
-| **中文路径支持** | **PASS** | 运行 `generate_fixtures.py` 进行导入校验 | 正确读取和处理含 UTF-8 中文字符的文件路径 |
-| **空格路径支持** | **PASS** | 运行 `generate_fixtures.py` 进行导入校验 | 正确读取和处理含 ASCII 空格字符的文件路径 |
-| **扫描 PDF 保护** | **PASS** | OOM 自动降 scale 保护机制 | 宽高超过 4096px 或总像素超过 8MP 时，自动缩放防止画布崩溃 |
-| **超大页面保护** | **PASS** | OOM 自动降 scale 保护机制 | 自动检测并降级 scale，返回至少 1×1 像素画布 |
-| **无效 PDF 导入防御** | **PASS** | `import_document` 校验机制 | 文件头与结构损毁时自动拒绝并清除 `.tmp` 临时文件 |
-| **密码 PDF 导入防御** | **PASS** | 前端 PDF.js 错误拦截器 | 文件含加密保护时提示输入密码或优雅回退，不抛出恐慌堆栈 |
-| **DPR / DPI 显示缩放** | **NOT TESTED** | 沙箱虚拟 headless 环境限制 | 无法在非 GUI 命令行中模拟 Windows 系统级 DPI 显示缩放切换 |
-| **Tauri Production Build** | **PASS** | `npm run tauri build` | 顺利完成 Vite 代码混淆压缩与 Rust 二进制 release 级构建 |
-| **构建产物安装包** | **PASS** | Wix3 (MSI) & NSIS (EXE) 安装包生成 | 编译产物包输出在 `src-tauri/target/release/bundle/` |
-| **安全文件 Scope 访问控制**| **PASS** | `apply_tauri_scopes` & `verify_path_scope` IPC 校验 | 仅放行 `library/pdf` 和 `assets/`；绝对拦截 `app.db` 及 Vault 外部文件 |
+| 四种旋转坐标转换（真实 PageViewport） | **PASS** | `test_round_trip_rotation_{0,90,180,270}` in `src/coordinate.test.ts` & `src-tauri/src/coordinate_tests.rs` | 往返误差 ≤ 0.5px；4 种旋转 + 非零 viewBox 均覆盖 |
+| 非零 viewBox 偏置 | **PASS** | `src/coordinate.test.ts` | PDF.js `PageViewport` 逆矩阵换算，单元测试验证归一化值正确 |
+| calculateSafeCropScale 边界 | **PASS** | `src/renderCrop.test.ts` | 宽高 ≤4096、总像素 ≤8MP、最小 1×1 |
+| renderCrop 旋转裁剪 | **PASS** | `src/renderCrop.test.ts` (13 tests) | rotation 0/90，四色区域截图内容正确 |
+| 错题保存 - 暂存写入失败 | **PASS** | `test_question_save_failures` | staging=0, cards=0, assets=0 |
+| 错题保存 - 暂存 sync 失败 | **PASS** | `test_question_save_failures` | staging=0, cards=0 |
+| 错题保存 - DB 插入失败 | **PASS** | `test_question_save_failures` | staging=0, cards=0 |
+| 错题保存 - rename 失败 | **PASS** | `test_question_save_failures` | staging=0, cards=0 |
+| 错题保存 - commit 失败 | **PASS** | `test_question_save_failures` | staging=0, assets/questions=0 |
+| 错题保存 - 正常成功 | **PASS** | `test_question_save_failures` | cards=1，文件存在，哈希匹配 |
+| PDF 导入 - staging 写入失败 | **PASS** | `test_document_import_failures` | staging=0, docs=0 |
+| PDF 导入 - DB 插入失败 | **PASS** | `test_document_import_failures` | staging=0, docs=0 |
+| PDF 导入 - rename 失败 | **PASS** | `test_document_import_failures` | staging=0, docs=0 |
+| PDF 导入 - commit 失败 | **PASS** | `test_document_import_failures` | staging=0, library/pdf=0 |
+| PDF 导入 - 正常成功 | **PASS** | `test_document_import_failures` | docs=1，PDF 文件存在 |
+| PDF 导入 - 重复哈希拒绝 | **PASS** | `test_document_import_failures` | `DuplicateDocumentError` 返回原始 doc.id |
+| Vault 一致性扫描 - 清理过期 staging/imports | **PASS** | `test_vault_consistency_service` | cleaned_temp_imports=1 |
+| Vault 一致性扫描 - 清理过期 staging/questions | **PASS** | `test_vault_consistency_service` | cleaned_temp_questions=1 |
+| Vault 一致性扫描 - 标记缺失错题 | **PASS** | `test_vault_consistency_service` | missing_questions_marked=1，status=suspended |
+| Vault 一致性扫描 - 孤立问题图片移入 recovery | **PASS** | `test_vault_consistency_service` | orphan_questions_recovered=1 |
+| Vault 一致性扫描 - 孤立 PDF 移入 recovery | **PASS** | `test_vault_consistency_service` | orphan_documents_recovered=1 |
+| Vault 一致性扫描 - 标记缺失文档 | **PASS** | `test_vault_consistency_service` | missing_documents_marked=1，import_status=missing |
+| Path Policy 安全访问控制 | **PASS** | `test_vault_path_policy` (unit) + `test_integration_path_security_policy` | 合法 PDF/PNG/WebP 放行；`../`、app.db、备份、staging、.exe、Vault 外部均拒绝 |
+| 重启持久化恢复 | **PASS** | `test_vault_persistence_roundtrip` | SQLite 写入 + 重连 + 查询对齐 |
+| cargo fmt --check | **PASS** | `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check` | 退出码 0 |
+| cargo clippy -D warnings | **PASS** | `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings` | 0 warnings，0 errors |
+| Tauri Production Build | **PASS** | `npm run tauri build`（本地 v2 运行，v3 push 后触发 CI） | MSI + NSIS 生成于 `src-tauri/target/release/bundle/` |
+| 符号链接 / junction 逃逸测试 | **BLOCKED** | 测试环境无创建符号链接权限 | 需管理员权限创建 symlink，CI Windows runner 默认受限 |
+| Windows 125%/150% DPI 显示缩放 | **NOT TESTED** | 无法在 headless 环境模拟 GUI DPI 切换 | 需人工在目标 Windows 设备上验证 |
+| GitHub Actions run | **NOT TESTED** | 推送 `codex/milestone-0-closure-v3` 后自动触发 | 推送后在 GitHub Actions 页面确认 |
 
 ---
 
 ## Test Execution Details
 
-### 1. Test Commands and Exit Status
-*   **Frontend Unit Tests:** `npm run test` (Exit Status: **0**)
-*   **Backend Code Formatting:** `cargo fmt --check` (Exit Status: **0**)
-*   **Backend Lints Check:** `cargo clippy --all-targets --all-features -- -D warnings` (Exit Status: **0**)
-*   **Backend Test Suite:** `cargo test` (Exit Status: **0**)
+### Commands and Exit Status
 
-### 2. Test Cases Counts
-*   **Frontend (Vitest):** **5** tests passed
-*   **Backend (Cargo):** **6** tests passed (5 coordinate unit tests, 1 persistence integration test)
+| 命令 | 退出码 |
+| :--- | :--- |
+| `npm test -- --run` | 0 |
+| `npm run build` | 0 |
+| `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check` | 0 |
+| `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings` | 0 |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | 0 |
+
+### Test Counts
+
+- **Frontend (Vitest):** 64 tests passed
+  - `src/coordinate.test.ts`: 51 tests（真实 PageViewport 坐标）
+  - `src/renderCrop.test.ts`: 13 tests（高清裁剪）
+- **Backend (Cargo):** 11 tests passed
+  - `lib.rs` unit tests: 6（5 coordinate + 1 security policy）
+  - `fault_injection_tests.rs`: 3（question save failures, document import failures, vault consistency）
+  - `security_tests.rs`: 1（integration path security policy）
+  - `vault_tests.rs`: 1（vault persistence roundtrip）
+
+### Test Function Names
+
+**真实 PageViewport 坐标测试：**
+- `test_round_trip_rotation_0`, `test_round_trip_rotation_90`, `test_round_trip_rotation_180`, `test_round_trip_rotation_270`
+- `test_clamping_and_out_of_bounds`
+
+**Service 故障注入测试：**
+- `test_question_save_failures`（含 6 个 failure point + 成功场景）
+- `test_document_import_failures`（含 4 个 failure point + 成功 + 重复哈希）
+
+**一致性扫描测试：**
+- `test_vault_consistency_service`（6 个扫描场景）
+
+**Path Policy 测试：**
+- `test_vault_path_policy`（unit）
+- `test_integration_path_security_policy`（integration）
 
 ---
 
-## Build Artifacts Paths
+## Build Artifacts
 
-*   **MSI Bundle:** `D:\YanTuVault\src-tauri\target\release\bundle\msi\tauri-app_0.1.0_x64_en-US.msi`
-*   **NSIS Setup:** `D:\YanTuVault\src-tauri\target\release\bundle\nsis\tauri-app_0.1.0_x64-setup.exe`
-
----
-
-## Commit History
-
-*   `cbaeaa6` - milestone0: audit existing implementation
-*   `51cafae` - milestone0: fix PDF coordinate transforms
-*   `1d1e696` - milestone0: complete crop persistence
-*   `09eb200` - milestone0: add failure and restart tests
-*   `0588c5e` - milestone0: verify Tauri production build
+- **MSI Bundle:** `src-tauri/target/release/bundle/msi/tauri-app_0.1.0_x64_en-US.msi`
+- **NSIS Setup:** `src-tauri/target/release/bundle/nsis/tauri-app_0.1.0_x64-setup.exe`
+- **CI Artifact Name:** `yantu-vault-windows-installers`
 
 ---
 
-## Conclusion
-All core Milestone 0 technical verification goals are successfully implemented, verified under automated tests, and securely compiled in release configuration. Ready for review.
+## Commit History (v3)
+
+Commits to be made on `codex/milestone-0-closure-v3`:
+
+- `milestone0: preserve and audit partial v3 work`
+- `milestone0: test real PDF.js viewport transforms`
+- `milestone0: extract rotation-aware crop rendering`
+- `milestone0: make persistence services fault-testable`
+- `milestone0: add startup vault consistency recovery`
+- `milestone0: enforce resource path policy`
+- `milestone0: fix clippy field_reassign_with_default`
+- `milestone0: complete Windows CI and bundle upload`
+- `milestone0: finalize closure v3 report`
+
+---
+
+## NOT TESTED / BLOCKED Items
+
+| 项 | 状态 | 原因 |
+| :--- | :--- | :--- |
+| 符号链接 / Windows junction 逃逸 | BLOCKED | 测试环境无 SeCreateSymbolicLinkPrivilege 权限 |
+| Windows DPI 125%/150% 显示缩放 | NOT TESTED | Headless 环境无法模拟系统级 DPI 切换，需人工在目标机器验证 |
+| GitHub Actions run ID + conclusion | NOT TESTED | 需推送后在 Actions 页面获取，将在推送后补充 |
+| `npm run tauri dev` 完整人工流程 | NOT TESTED | 完整 `首次启动→导入PDF→框选保存→重启恢复→点击跳转` 流程需人工在 GUI 环境执行 |
+
+---
+
+## Milestone 0 → Milestone 1 入场条件
+
+| 条件 | 状态 |
+| :--- | :--- |
+| 前端测试全部通过 | ✅ 64/64 |
+| Rust 测试全部通过 | ✅ 11/11 |
+| cargo clippy -D warnings 无错误 | ✅ |
+| cargo fmt --check 通过 | ✅ |
+| Tauri production build 成功 | ✅（本地 v2 已验证，v3 CI pending push） |
+| 故障注入测试覆盖全失败点 | ✅ |
+| 一致性扫描测试覆盖全场景 | ✅ |
+| GitHub Actions CI 成功 | ⏳ 待推送后确认 |
+
+**结论：本地验证全部通过。推送 `codex/milestone-0-closure-v3` 并等待 GitHub Actions 成功后，Milestone 0 Closure v3 正式完成，可进入 Milestone 1。**

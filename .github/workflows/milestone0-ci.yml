@@ -37,19 +37,34 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             src-tauri/target/
-          key: ${{ runs-on }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Compile and Lint Frontend
+      - name: Run Frontend Tests
+        run: npm test -- --run
+
+      - name: Build Frontend
         run: npm run build
 
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
+      - name: Run Rust Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+
       - name: Run Backend Tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Run Frontend Tests
-        run: npm run test
+      - name: Build Tauri Application
+        run: npm run tauri build
+
+      - name: Upload Windows Installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: yantu-vault-windows-installers
+          path: |
+            src-tauri/target/release/bundle/msi/**
+            src-tauri/target/release/bundle/nsis/**
+          if-no-files-found: error
