@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
-use tauri_plugin_fs::FsExt;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct BootstrapConfig {
@@ -111,44 +110,16 @@ pub fn initialize_vault_directories(vault_path: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Dynamically register Tauri scopes only for specific subdirectories in the Vault.
-/// Does NOT allow access to app.db, backups/, vault.json, or temp files in the root.
+/// Initialise Tauri scopes at startup.
+///
+/// Intentionally does NOT register any recursive directory scopes.
+/// Files are allowed one at a time inside each command via `allow_file()`,
+/// after the path has been validated by `VaultPathPolicy::is_allowed`.
+/// This prevents any file inside `data/`, `backups/`, `staging/`, or
+/// `vault.json` from ever being accessible to the WebView renderer.
 pub fn apply_tauri_scopes<R: tauri::Runtime>(
-    app_handle: &tauri::AppHandle<R>,
-    vault_path: &str,
+    _app_handle: &tauri::AppHandle<R>,
+    _vault_path: &str,
 ) -> Result<(), AppError> {
-    let vault_root = Path::new(vault_path);
-
-    // Specific subfolders that the WebView is allowed to read
-    let allowed_subdirs = [
-        "library/pdf",
-        "assets/questions",
-        "assets/answers",
-        "assets/solutions",
-        "assets/handwriting",
-        "assets/thumbnails",
-    ];
-
-    for subdir in &allowed_subdirs {
-        let dir_path = vault_root.join(subdir);
-        if dir_path.exists() {
-            // Allow in Tauri Filesystem scope
-            app_handle
-                .fs_scope()
-                .allow_directory(&dir_path, true)
-                .map_err(|e| {
-                    AppError::PermissionError(format!("无法授权目录权限(fs): {}, {}", subdir, e))
-                })?;
-
-            // Allow in Tauri Asset Protocol scope
-            app_handle
-                .asset_protocol_scope()
-                .allow_directory(&dir_path, true)
-                .map_err(|e| {
-                    AppError::PermissionError(format!("无法授权目录权限(asset): {}, {}", subdir, e))
-                })?;
-        }
-    }
-
     Ok(())
 }

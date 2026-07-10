@@ -426,8 +426,10 @@ pub async fn verify_path_scope(
     })
 }
 
+/// Mark a document as missing (file not found on disk).
+/// Does NOT delete any file or other database records.
 #[tauri::command]
-pub async fn mark_document_failed(
+pub async fn mark_document_missing(
     document_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), AppError> {
@@ -436,26 +438,42 @@ pub async fn mark_document_failed(
         .as_ref()
         .ok_or_else(|| AppError::DatabaseError("数据库未初始化".to_string()))?;
 
-    let path_guard = state.vault_path.lock().await;
-    let vault_path = path_guard
-        .as_ref()
-        .ok_or_else(|| AppError::FileSystemError("Vault未初始化".to_string()))?;
+    sqlx::query(
+        "UPDATE documents SET import_status = ?, missing_since = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind("missing")
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(&document_id)
+    .execute(pool)
+    .await?;
 
-    let doc = DocumentRepository::get_document_by_id(pool, &document_id)
-        .await?
-        .ok_or_else(|| AppError::MissingDocumentError("找不到关联文档".to_string()))?;
+    Ok(())
+}
 
-    if doc.storage_mode == "managed" {
-        if let Some(ref relative) = doc.managed_relative_path {
-            let abs_path = std::path::Path::new(vault_path).join(relative);
-            if abs_path.exists() {
-                let _ = std::fs::remove_file(&abs_path);
-            }
-        }
+/// Update the metadata status of a document to a whitelisted value.
+/// Does NOT delete any file or other database records.
+#[tauri::command]
+pub async fn update_document_metadata_status(
+    document_id: String,
+    status: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    let allowed = ["clean", "invalid", "password_required"];
+    if !allowed.contains(&status.as_str()) {
+        return Err(AppError::InvalidInputError(format!(
+            "不允许的状态值: {}",
+            status
+        )));
     }
 
+    let pool_guard = state.db_pool.lock().await;
+    let pool = pool_guard
+        .as_ref()
+        .ok_or_else(|| AppError::DatabaseError("数据库未初始化".to_string()))?;
+
     sqlx::query("UPDATE documents SET import_status = ?, updated_at = ? WHERE id = ?")
-        .bind("failed")
+        .bind(&status)
         .bind(chrono::Utc::now().to_rfc3339())
         .bind(&document_id)
         .execute(pool)

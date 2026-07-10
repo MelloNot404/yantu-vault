@@ -41,7 +41,8 @@ pub fn run() {
             verify_path_scope,
             get_documents,
             open_document,
-            mark_document_failed
+            mark_document_missing,
+            update_document_metadata_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

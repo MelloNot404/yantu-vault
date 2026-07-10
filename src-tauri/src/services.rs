@@ -597,14 +597,12 @@ impl VaultConsistencyService {
             let rel_path: String = row.get("relative_path");
             let card_path = vault.join(&rel_path);
             if !card_path.exists() && card_status != "suspended" {
-                sqlx::query(
-                    "UPDATE question_cards SET status = ?, updated_at = ? WHERE id = ?",
-                )
-                .bind("suspended")
-                .bind(chrono::Utc::now().to_rfc3339())
-                .bind(&card_id)
-                .execute(pool)
-                .await?;
+                sqlx::query("UPDATE question_cards SET status = ?, updated_at = ? WHERE id = ?")
+                    .bind("suspended")
+                    .bind(chrono::Utc::now().to_rfc3339())
+                    .bind(&card_id)
+                    .execute(pool)
+                    .await?;
                 report.missing_questions_marked += 1;
             }
         }
