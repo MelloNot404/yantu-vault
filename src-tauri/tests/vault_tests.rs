@@ -42,6 +42,7 @@ async fn test_vault_persistence_roundtrip() -> Result<(), AppError> {
         created_at: now.clone(),
         updated_at: now.clone(),
         import_status: "ready".to_string(),
+        metadata_status: "pending".to_string(),
     };
     DocumentRepository::insert_document(&pool, &doc).await?;
 

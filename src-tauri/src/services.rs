@@ -445,6 +445,7 @@ impl DocumentImportService {
             created_at: now.clone(),
             updated_at: now,
             import_status: "ready".to_string(),
+            metadata_status: "pending".to_string(),
         };
 
         if let Err(e) = DocumentRepository::insert_document_in_tx(&mut tx, &doc).await {

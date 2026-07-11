@@ -49,6 +49,7 @@ async fn test_question_save_failures() {
         created_at: now.clone(),
         updated_at: now,
         import_status: "ready".to_string(),
+        metadata_status: "pending".to_string(),
     };
     let mut doc_tx = pool.begin().await.unwrap();
     DocumentRepository::insert_document_in_tx(&mut doc_tx, &doc)
@@ -469,6 +470,7 @@ async fn test_vault_consistency_service() {
         created_at: now.clone(),
         updated_at: now.clone(),
         import_status: "ready".to_string(),
+        metadata_status: "pending".to_string(),
     };
     let mut fk_tx = pool.begin().await.unwrap();
     DocumentRepository::insert_document_in_tx(&mut fk_tx, &doc_for_fk)
@@ -525,6 +527,7 @@ async fn test_vault_consistency_service() {
         created_at: now.clone(),
         updated_at: now,
         import_status: "ready".to_string(),
+        metadata_status: "pending".to_string(),
     };
     let mut doc_tx = pool.begin().await.unwrap();
     DocumentRepository::insert_document_in_tx(&mut doc_tx, &doc)
