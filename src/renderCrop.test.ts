@@ -170,6 +170,30 @@ describe("renderCrop visual validation with crop_test.pdf", () => {
 
     it(`should crop ${quad.name} correctly at rotation=90`, async () => {
       const { tempCanvas } = await renderCrop(cropPage, quad.rect, 90, 1.0);
+      // width and height swap when rotation is 90
+      expect(tempCanvas.width).toBe(400);
+      expect(tempCanvas.height).toBe(300);
+
+      const ctx = tempCanvas.getContext("2d")!;
+      const pixel = ctx.getImageData(20, 20, 1, 1).data;
+      quad.checkColor(pixel[0], pixel[1], pixel[2]);
+    });
+
+    it(`should crop ${quad.name} correctly at rotation=180`, async () => {
+      const { tempCanvas } = await renderCrop(cropPage, quad.rect, 180, 1.0);
+      // rotation 180 preserves width/height
+      expect(tempCanvas.width).toBe(300);
+      expect(tempCanvas.height).toBe(400);
+
+      const ctx = tempCanvas.getContext("2d")!;
+      // Sample from corner (10,10) — solid color region far from center text label
+      const pixel = ctx.getImageData(10, 10, 1, 1).data;
+      quad.checkColor(pixel[0], pixel[1], pixel[2]);
+    });
+
+    it(`should crop ${quad.name} correctly at rotation=270`, async () => {
+      const { tempCanvas } = await renderCrop(cropPage, quad.rect, 270, 1.0);
+      // width and height swap when rotation is 270
       expect(tempCanvas.width).toBe(400);
       expect(tempCanvas.height).toBe(300);
 
